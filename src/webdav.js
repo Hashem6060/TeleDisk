@@ -41,6 +41,8 @@ class DriveServer {
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // old version of a replaced file: deleted after 2 min
     this.active = new Map(); // id -> {type, name, done, total}
+    this._orfas = []; // parts waiting for the next batched delete
+    this._orfasP = null;
   }
 
   listen(port = 0) {
@@ -301,9 +303,26 @@ class DriveServer {
    * Deletes from Telegram the messages no file uses anymore. With 'carencia' (grace period, ms) it waits first:
    * if someone is still reading the old version (or two uploads of the same file crossed), nothing breaks.
    */
-  async _deleteOrphans(parts, carencia) {
-    if (!parts || !parts.length) return;
-    if (carencia) { const t = setTimeout(() => this._deleteOrphans(parts).catch(() => {}), carencia); if (t.unref) t.unref(); return; }
+  _deleteOrphans(parts, carencia) {
+    if (!parts || !parts.length) return Promise.resolve();
+    if (carencia) { const t = setTimeout(() => this._deleteOrphans(parts).catch(() => {}), carencia); if (t.unref) t.unref(); return Promise.resolve(); }
+    // Batched: deleting 500 files in Explorer becomes a few Telegram calls (100 ids each), not 500, and the
+    // DELETE answers right away. Whether a message is still used is decided when the batch runs.
+    this._orfas.push(...parts);
+    if (!this._orfasP) {
+      this._orfasP = new Promise((r) => setTimeout(r, 300)).then(() => {
+        this._orfasP = null;
+        const lote = this._orfas; this._orfas = [];
+        return this._apagarOrfas(lote);
+      });
+    }
+    return this._orfasP;
+  }
+
+  /** Resolves when the deletes queued so far have been sent (used on shutdown and in tests). */
+  aguardarOrfas() { return this._orfasP || Promise.resolve(); }
+
+  async _apagarOrfas(parts) {
     const used = this.index.usedTags();
     // only deletes messages in TeleDisk's channels (main and folders); imported chats are never deleted
     const grupos = new Map();
@@ -322,7 +341,7 @@ class DriveServer {
   async _delete(req, res, p) {
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
     const removed = this.index.remove(p);
-    if (!manter) await this._deleteOrphans(removed);
+    if (!manter) this._deleteOrphans(removed).catch(() => {});
     res.writeHead(204);
     res.end();
   }
@@ -346,7 +365,7 @@ class DriveServer {
     const overwrite = (req.headers.overwrite || 'T').toUpperCase() !== 'F';
     const existed = !!this.index.get(dest);
     const removed = req.method === 'MOVE' ? this.index.move(p, dest, overwrite) : this.index.copy(p, dest, overwrite);
-    await this._deleteOrphans(removed);
+    this._deleteOrphans(removed).catch(() => {});
     if (this.ganchos.aoMover) this.ganchos.aoMover(p, dest, req.method === 'COPY');
     res.writeHead(existed ? 204 : 201);
     res.end();

@@ -88,6 +88,7 @@ function req(port, method, p, body, headers = {}) {
 
   // 4) deleting a file inside the folder deletes the channel message
   await req(port, 'DELETE', '/Images/b.jpg');
+  await srv.aguardarOrfas();
   assert.strictEqual(canalFotos.msgs.size, 3);
   console.log('OK: deleting a file deletes it in the channel');
 
@@ -119,6 +120,7 @@ function req(port, method, p, body, headers = {}) {
   // 7) delete the whole folder: channel and messages stay; it does not come back by itself; it can be brought back
   const antes = canalFotos.msgs.size;
   await req(port, 'DELETE', '/Images');
+  await srv.aguardarOrfas();
   assert.strictEqual(canalFotos.msgs.size, antes, 'deleting the folder does not delete the channel');
   await pa.detectar(); await pa.importar();
   assert.ok(!index.get('/Images'), 'a removed folder does not come back by itself');

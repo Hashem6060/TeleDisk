@@ -19,6 +19,9 @@ Read [NOTES.md](NOTES.md) for the code rules and version history, [README.md](RE
 - Never `fs.*Sync` on drive letters in the main process (it serves the drive itself → deadlock). Avoid sync CPU work on big data in main too (e.g. use async gunzip).
 - Identifiers and comments are partly Portuguese (`pastas` = folders, `cifra` = encryption, `envio` = upload); keep names, write new comments in English.
 - `state()` runs several times a second: keep it cheap (stats and per-folder counts are memoized on `IndexStore.versao`).
+- Index writes: `changed()` saves in the background (`_gravarDepois`); `saveNow()` is the synchronous path for startup, merges and shutdown. Code that edits `node.parts` in place must call `index.changed()` (it invalidates the `usedTags` / stats memos).
+- Orphan message deletes are batched (`DriveServer._deleteOrphans`, ~300 ms); wait with `aguardarOrfas()`.
+- Closing the window destroys it (the app lives in the tray); anything in main that uses `win` must handle `win === null`.
 - `npm run lint` and `npm run test:unit` must pass. `npm test` also needs WinFsp.
 
 ## Codebase memory

@@ -29,17 +29,32 @@ const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'w
 const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra'];
 const naoLidos = {}; // secrets that could not be decrypted: preserved as they were
 // Log file (data\app.log): helps diagnose problems without a console.
+// Lines are buffered and written in the background (one write per batch, not a blocking write per line).
 const logFile = path.join(dataDir, 'app.log');
+let logFila = [], logGravando = false;
 function writeLog(line) {
-  try {
-    const st = fs.statSync(logFile);
-    if (st.size > 1024 * 1024) fs.renameSync(logFile, logFile + '.1');
-  } catch {}
-  try { fs.appendFileSync(logFile, line + '\r\n'); } catch {}
+  logFila.push(line + '\r\n');
+  if (!logGravando) { logGravando = true; setTimeout(gravarLog, 200); }
 }
+async function gravarLog() {
+  try {
+    while (logFila.length) {
+      const txt = logFila.join(''); logFila = [];
+      try { if ((await fs.promises.stat(logFile)).size > 1024 * 1024) await fs.promises.rename(logFile, logFile + '.1'); } catch {}
+      try { await fs.promises.appendFile(logFile, txt); } catch {}
+    }
+  } finally { logGravando = false; }
+}
+/** Writes what is still buffered right away (on exit and on a crash). */
+function gravarLogAgora() {
+  if (!logFila.length) return;
+  try { fs.appendFileSync(logFile, logFila.join('')); } catch {}
+  logFila = [];
+}
+process.on('exit', gravarLogAgora);
 // A background task failing (e.g. a Telegram update loop timing out) must be logged, not pop up a crash dialog.
 process.on('unhandledRejection', (e) => writeLog(`Unhandled rejection: ${(e && e.stack) || e}`));
-process.on('uncaughtException', (e) => writeLog(`Uncaught exception: ${(e && e.stack) || e}`));
+process.on('uncaughtException', (e) => { writeLog(`Uncaught exception: ${(e && e.stack) || e}`); gravarLogAgora(); });
 
 let encOk = false; // safeStorage availability, resolved once at startup (the sync check is deprecated)
 
@@ -107,23 +122,33 @@ let engine = null;
 let quitting = false;
 let config = {};
 
-// While the window is hidden (tray) the state is not pushed to it: it only gets the latest one when shown again.
-// This keeps the UI from re-rendering several times a second during transfers nobody is looking at.
-let estadoPendente = null;
+// When the window goes to the tray it is closed for real (its renderer process and memory are freed) and
+// rebuilt when opened again; the drive lives in this process and keeps working. While it is closed nothing is sent.
+// The log (80 lines) is only sent when it changed; the renderer keeps the previous one otherwise.
+let logEnviado = null;
 function send(ch, data) {
   if (!win || win.isDestroyed()) return;
-  if (ch === 'estado' && !win.isVisible()) { estadoPendente = data; return; }
+  if (ch === 'estado' && data) {
+    if (data.logVer === logEnviado) { data = { ...data }; delete data.log; }
+    else logEnviado = data.logVer;
+  }
   win.webContents.send(ch, data);
 }
 
+function mostrarJanela() {
+  if (!win || win.isDestroyed()) createWindow();
+  else { if (win.isMinimized()) win.restore(); win.show(); }
+  win.focus();
+}
+
 function createWindow() {
+  logEnviado = null; // a new page has no log yet
   win = new BrowserWindow({
     width: 1040, height: 700, minWidth: 760, minHeight: 540,
     backgroundColor: '#000000',
     title: 'TeleDisk',
     icon: iconPath,
     autoHideMenuBar: true,
-    show: !process.argv.includes('--hidden'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -135,11 +160,10 @@ function createWindow() {
       quitting = true; app.exit(0);
     }, 2500));
   }
-  win.on('show', () => { if (estadoPendente) { const s = estadoPendente; estadoPendente = null; send('estado', s); } });
-  win.on('close', (e) => {
+  const w = win;
+  w.on('closed', () => { if (win === w) win = null; });
+  win.on('close', () => {
     if (quitting) return;
-    e.preventDefault();
-    win.hide();
     if (!config.trayHintShown && tray) {
       tray.displayBalloon({ title: 'TeleDisk', content: 'Still running in the system tray. Your drive stays mounted.', iconType: 'info' });
       config.trayHintShown = true; saveConfig(config);
@@ -147,12 +171,16 @@ function createWindow() {
   });
 }
 
+let trayAssin = null;
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
+  const assin = `${m ? m.letter : ''}|${state && state.status}`;
+  if (assin === trayAssin) return; // the menu only changes with the drive or the connection, not with every update
+  trayAssin = assin;
   tray.setToolTip(m ? `TeleDisk — drive ${m.letter}: mounted` : 'TeleDisk');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open TeleDisk', click: () => { win.show(); win.focus(); } },
+    { label: 'Open TeleDisk', click: mostrarJanela },
     m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
@@ -197,7 +225,8 @@ async function doMount(letter) {
 async function quitApp() {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
   if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being uploaded to Telegram right now. If you quit, those copies are interrupted and Windows will say they did not finish. Just copy them again later.' });
+    const opts = { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being uploaded to Telegram right now. If you quit, those copies are interrupted and Windows will say they did not finish. Just copy them again later.' };
+    const r = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts));
     if (r.response === 0) return;
   }
   quitting = true;
@@ -217,9 +246,9 @@ app.whenReady().then(async () => {
   });
   // after any login (QR, phone or reconnect) the drive is mounted automatically
   engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
-  createWindow();
+  if (!process.argv.includes('--hidden')) createWindow(); // started with Windows: only the tray icon, no window yet
   tray = new Tray(nativeImage.createFromPath(iconPath));
-  tray.on('click', () => { win.show(); win.focus(); });
+  tray.on('click', mostrarJanela);
   updateTray(engine.state());
   engine.refreshLetters();
 
@@ -230,7 +259,9 @@ app.whenReady().then(async () => {
   engine.refreshLetters();
 });
 
-app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
+app.on('second-instance', () => mostrarJanela());
+// closing the window sends the app to the tray: it must not quit when no window is left
+app.on('window-all-closed', () => {});
 app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); } });
 
 // ---------- IPC (invoke only; the renderer has no Node access) ----------

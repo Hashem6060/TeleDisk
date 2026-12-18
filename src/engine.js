@@ -8,7 +8,6 @@ const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
 const { readApiKey } = require('./api-key');
-const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
@@ -44,6 +43,7 @@ class Engine {
     this.log = (...a) => {
       const line = `[${new Date().toLocaleTimeString('en-GB')}] ` + a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
       this.logLines.push(line); if (this.logLines.length > 300) this.logLines.shift();
+      this.logVer = (this.logVer || 0) + 1;
       if (log) log(line);
       this._emit();
     };
@@ -102,6 +102,7 @@ class Engine {
       stats: s,
       activity: this._atividadeVisivel(),
       log: this.logLines.slice(-80),
+      logVer: this.logVer || 0,
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
@@ -223,7 +224,8 @@ class Engine {
       this._emit();
       const r = await this.tg.qrLogin(async (url, expires) => {
         if (cancel.cancelled) return;
-        const dataUrl = await QRCode.toDataURL(url, { margin: 1, width: 320, color: { dark: '#000000', light: '#ffffff' } });
+        // qrcode is loaded only when the login screen needs it
+        const dataUrl = await require('qrcode').toDataURL(url, { margin: 1, width: 320, color: { dark: '#000000', light: '#ffffff' } });
         this.qr = { dataUrl, expires };
         this._emit();
       }, cancel);
@@ -393,7 +395,10 @@ class Engine {
   buscarMudancas() {
     return this._serial(async () => {
       if (!this.tg || !this.tg.peer) return false;
-      const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
+      // every minute: the quick check (pinned message); a full search every 5 minutes in case a pin failed
+      const completa = !this._buscaCompleta || Date.now() - this._buscaCompleta > 5 * 60 * 1000;
+      const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId, { rapido: !completa });
+      if (completa) this._buscaCompleta = Date.now();
       this._ultimaBusca = Date.now();
       if (!remoto || remoto.igual) { this._emit(); return false; }
       this._aplicarRemoto(remoto);
@@ -710,7 +715,7 @@ class Engine {
     await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}
-    if (this.server) { await this.server.close(); this.server = null; }
+    if (this.server) { await this.server.aguardarOrfas().catch(() => {}); await this.server.close(); this.server = null; }
     if (this.status === 'montado') this.status = 'conectado';
   }
 }

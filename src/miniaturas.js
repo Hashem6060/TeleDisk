@@ -186,8 +186,18 @@ class Miniaturas {
     if (this.ativo && this.letra()) { clearTimeout(this._t2); this._t2 = setTimeout(() => this._ciclo(), 1500); }
   }
 
-  _salvar() {
-    try { fs.writeFileSync(this.arqFeitos, JSON.stringify(Object.fromEntries(this.feitos))); } catch {}
+  /** Saves the list of files already done, in the background; writes never overlap (one more runs at the end if asked). */
+  async _salvar() {
+    if (this._gravando) { this._denovo = true; return; }
+    this._gravando = true;
+    try {
+      do {
+        this._denovo = false;
+        const tmp = this.arqFeitos + '.tmp';
+        await fsp.writeFile(tmp, JSON.stringify(Object.fromEntries(this.feitos)));
+        await fsp.rename(tmp, this.arqFeitos);
+      } while (this._denovo);
+    } catch {} finally { this._gravando = false; }
   }
 
   info() { return { ativo: this.ativo, rodando: !!this.proc, feitos: this._info.feitos, total: this._info.total, atual: this.atual }; }

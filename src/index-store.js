@@ -2,7 +2,10 @@
 // Drive index: tree of folders/files -> Telegram messages.
 // Stored as local JSON and backed up in the channel itself (see telegram.js).
 const fs = require('fs');
+const fsp = fs.promises;
 const path = require('path');
+
+const ESPERA_GRAVAR = 1000; // changes are written to disk at most about once a second
 
 function norm(p) {
   p = String(p || '/').replace(/\\/g, '/');
@@ -30,6 +33,9 @@ class IndexStore {
     this.rev = 0;
     this.versao = 0; // bumped on every change to the tree (memo key for stats and per-folder counts)
     this._stats = null;
+    this._usados = null; // memo of usedTags()
+    this._seqGravar = 0; // bumped by every write: an older background write never replaces a newer file
+    this._gravando = false;
     this.onChange = null;
     this._saveTimer = null;
     this._reset();
@@ -67,7 +73,7 @@ class IndexStore {
     return { app: 'teledisk', version: 1, rev: this.rev, savedAt: Date.now(), nodes: [...this.nodes.values()], meta: this.meta };
   }
 
-  _mudou() { this.versao++; this._stats = null; }
+  _mudou() { this.versao++; this._stats = null; this._usados = null; }
 
   _insert(node) {
     this._mudou();
@@ -83,16 +89,43 @@ class IndexStore {
     this._mudou();
     this.rev++;
     clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(() => this.saveNow(), 500);
+    this._saveTimer = setTimeout(() => this._gravarDepois(), ESPERA_GRAVAR);
     if (this.onChange) this.onChange();
   }
 
+  /** Writes the index right now (synchronous: used on startup, merges and shutdown). */
   saveNow() {
     clearTimeout(this._saveTimer);
+    this._seqGravar++;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.toJSON()));
     fs.renameSync(tmp, this.file);
+  }
+
+  /**
+   * Routine save after changes, without blocking: this process also serves the drive, and a synchronous
+   * write of a large index used to stall Explorer. Writes never overlap; a change made during a write
+   * triggers one more write at the end.
+   */
+  async _gravarDepois() {
+    if (this._gravando) { this._denovo = true; return; }
+    this._gravando = true;
+    try {
+      do {
+        this._denovo = false;
+        const seq = ++this._seqGravar;
+        const txt = JSON.stringify(this.toJSON());
+        const tmp = this.file + '.tmp-a';
+        await fsp.mkdir(path.dirname(this.file), { recursive: true });
+        await fsp.writeFile(tmp, txt);
+        if (seq === this._seqGravar) await fsp.rename(tmp, this.file);
+        else await fsp.rm(tmp, { force: true }); // saveNow() wrote a newer version meanwhile
+      } while (this._denovo);
+    } catch (e) {
+      this.erroGravar = e;
+      console.error('Could not save the index:', e.message);
+    } finally { this._gravando = false; }
   }
 
   get(p) { return this.nodes.get(keyOf(p)) || null; }
@@ -235,8 +268,10 @@ class IndexStore {
 
   /** Messages still used by some file (copies share messages). A set of tagParte values. */
   usedTags() {
+    if (this._usados) return this._usados;
     const s = new Set();
     for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
+    this._usados = s; // cached until the next change (anyone who edits parts in place calls changed())
     return s;
   }
 

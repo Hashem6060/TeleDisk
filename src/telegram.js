@@ -269,7 +269,7 @@ class TelegramStorage {
         if (erro) throw erro;
         if (!buf.length) return;
         if (cif) buf = cif.cifrar(buf);
-        pend.push(Buffer.from(buf)); pendTam += buf.length; recebido += buf.length;
+        pend.push(buf); pendTam += buf.length; recebido += buf.length; // no copy: callers never reuse the buffers they hand over
         if (grande === null && recebido > UP_GRANDE) grande = true;
         await despejar(false);
       },
@@ -622,16 +622,31 @@ class TelegramStorage {
     return msgId;
   }
 
-  /** Finds the most recent index backup in the channel. If it is the same as 'conhecido' (known), it does not download. */
-  async findLatestIndex(conhecido) {
-    const names = [INDEX_FILE_NAME, ...LEGACY_INDEX_NAMES];
-    const found = await Promise.all(names.map((n) => this.client.getMessages(this.peer, { limit: 30, search: n })));
-    let best = null;
-    for (const m of found.flat()) {
-      const name = m.media?.document?.attributes?.find((a) => a.fileName)?.fileName;
-      if (!names.includes(name)) continue;
-      if (!best || m.id > best.id) best = m;
+  /**
+   * Finds the most recent index backup in the channel. If it is the same as 'conhecido' (known), it does not download.
+   * rapido (quick): first asks which message is pinned (every backup pins itself); if that is the known one,
+   * nothing changed and no search is needed. Callers still do a full search now and then, in case a pin failed.
+   */
+  async findLatestIndex(conhecido, { rapido } = {}) {
+    if (rapido && conhecido) {
+      try {
+        const full = await this.client.invoke(new Api.channels.GetFullChannel({ channel: this.peer }));
+        if (full.fullChat.pinnedMsgId === conhecido) return { msgId: conhecido, igual: true };
+      } catch {} // fall back to the search
     }
+    const names = [INDEX_FILE_NAME, ...LEGACY_INDEX_NAMES];
+    const melhor = (msgs) => {
+      let best = null;
+      for (const m of msgs || []) {
+        const name = m.media?.document?.attributes?.find((a) => a.fileName)?.fileName;
+        if (!names.includes(name)) continue;
+        if (!best || m.id > best.id) best = m;
+      }
+      return best;
+    };
+    // one search; the names used by old versions are only looked up when there is no current backup
+    let best = melhor(await this.client.getMessages(this.peer, { limit: 30, search: INDEX_FILE_NAME }));
+    if (!best) best = melhor((await Promise.all(LEGACY_INDEX_NAMES.map((n) => this.client.getMessages(this.peer, { limit: 30, search: n })))).flat());
     if (!best) return null;
     if (conhecido && best.id === conhecido) return { msgId: best.id, igual: true };
     const buf = await this.client.downloadMedia(best, {});

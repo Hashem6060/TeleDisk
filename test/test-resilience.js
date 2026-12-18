@@ -155,4 +155,44 @@ const flood = (s) => Object.assign(new Error('FLOOD_WAIT'), { seconds: s, errorM
   assert.deepStrictEqual(ix.stats(), { files: 3, dirs: 4, bytes: 7 }, 'stats cache follows changes');
   clearTimeout(ix._saveTimer);
   console.log('OK: move/copy never delete their own source');
+
+  // ---------- background index save: never overlaps, and an older write never replaces a newer file ----------
+  const ix2 = new IndexStore(path.join(tmp, 'ix2.json'));
+  ix2.mkdir('/one');
+  const pGravar = ix2._gravarDepois();
+  ix2.mkdir('/two'); clearTimeout(ix2._saveTimer);
+  ix2._gravarDepois(); // asked during the write: runs once more at the end
+  await pGravar;
+  assert.ok(JSON.parse(fs.readFileSync(ix2.file, 'utf8')).nodes.some((n) => n.path === '/two'), 'the last change reached the disk');
+  ix2.mkdir('/three'); clearTimeout(ix2._saveTimer);
+  const pVelha = ix2._gravarDepois();
+  ix2.mkdir('/four'); ix2.saveNow(); // synchronous save of a newer version while the background one runs
+  await pVelha;
+  assert.ok(JSON.parse(fs.readFileSync(ix2.file, 'utf8')).nodes.some((n) => n.path === '/four'), 'the newer synchronous save wins');
+  console.log('OK: background index save');
+
+  // ---------- deletes are batched into few Telegram calls ----------
+  const { DriveServer } = require('../src/webdav');
+  const chamadas = [];
+  const ix3 = new IndexStore(path.join(tmp, 'ix3.json'));
+  const srv = new DriveServer({ index: ix3, storage: { deleteMessages: async (ids) => chamadas.push(ids) }, log: () => {} });
+  for (let i = 1; i <= 150; i++) ix3.putFile(`/f${i}`, { size: 1, parts: [{ msgId: i, size: 1 }] });
+  ix3.putFile('/copy', { size: 1, parts: [{ msgId: 150, size: 1 }] }); // message 150 is still used by a copy
+  for (let i = 1; i <= 150; i++) srv._deleteOrphans(ix3.remove(`/f${i}`));
+  await srv.aguardarOrfas();
+  clearTimeout(ix3._saveTimer); clearTimeout(ix2._saveTimer);
+  assert.strictEqual(chamadas.length, 1, 'one batch');
+  assert.strictEqual(chamadas[0].length, 149, 'every orphan except the shared message');
+  assert.ok(!chamadas[0].includes(150));
+  console.log('OK: deletes are batched and shared messages are kept');
+
+  // ---------- quick index check: the pinned message answers "nothing changed" without a search ----------
+  let buscas = 0;
+  tg.client.invoke = async () => ({ fullChat: { pinnedMsgId: 42 } });
+  tg.client.getMessages = async () => { buscas++; return []; };
+  assert.deepStrictEqual(await tg.findLatestIndex(42, { rapido: true }), { msgId: 42, igual: true });
+  assert.strictEqual(buscas, 0, 'no search when the pin is the known backup');
+  await tg.findLatestIndex(41, { rapido: true });
+  assert.ok(buscas >= 1, 'a different pin falls back to the search');
+  console.log('OK: quick index check through the pinned message');
 })().catch((e) => { console.error('FAILED:', e); process.exit(1); });

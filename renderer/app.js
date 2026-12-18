@@ -36,6 +36,7 @@ function mostrar(id) {
 }
 
 function render(s) {
+  if (!s.log) s.log = estado ? estado.log : []; // the log only comes when it changed
   estado = s;
   const logado = s.status === 'conectado' || s.status === 'montado';
   document.querySelector('nav').classList.toggle('oculto', !logado);
