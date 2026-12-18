@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { spawn } = require('child_process');
 const { winfspInstalled } = require('./src/mount');
+const { Atualizador } = require('./src/updater');
 
 const REPO_URL = 'https://github.com/Hashem6060/TeleDisk';
 
@@ -120,6 +121,7 @@ let win = null;
 let tray = null;
 let engine = null;
 let quitting = false;
+let atualizador = null; // automatic updates (packaged app only)
 let config = {};
 
 // When the window goes to the tray it is closed for real (its renderer process and memory are freed) and
@@ -175,12 +177,15 @@ let trayAssin = null;
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  const assin = `${m ? m.letter : ''}|${state && state.status}`;
+  const up = state && state.atualizacao;
+  const pronta = up && up.estado === 'pronto' ? up.nova : null;
+  const assin = `${m ? m.letter : ''}|${state && state.status}|${pronta}`;
   if (assin === trayAssin) return; // the menu only changes with the drive or the connection, not with every update
   trayAssin = assin;
   tray.setToolTip(m ? `TeleDisk — drive ${m.letter}: mounted` : 'TeleDisk');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open TeleDisk', click: mostrarJanela },
+    ...(pronta ? [{ label: `Restart and update to ${pronta}`, click: () => instalarAtualizacao().catch(() => {}) }] : []),
     m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
     m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
@@ -222,16 +227,30 @@ async function doMount(letter) {
   finally { engine._wf = null; } // WinFsp may have just been installed
 }
 
-async function quitApp() {
+/** If files are uploading, asks before stopping the app. Returns false if the user chose to wait. */
+async function podeParar(botao) {
   const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
-  if (busy) {
-    const opts = { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being uploaded to Telegram right now. If you quit, those copies are interrupted and Windows will say they did not finish. Just copy them again later.' };
-    const r = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts));
-    if (r.response === 0) return;
-  }
+  if (!busy) return true;
+  const opts = { type: 'warning', buttons: ['Wait', botao], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being uploaded to Telegram right now. If you quit, those copies are interrupted and Windows will say they did not finish. Just copy them again later.' };
+  const r = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts));
+  return r.response !== 0;
+}
+
+async function quitApp() {
+  if (!(await podeParar('Quit anyway'))) return;
   quitting = true;
   try { await engine.shutdown(); } catch {}
   app.quit();
+}
+
+/** "Restart and update": closes the drive cleanly, then runs the downloaded installer and starts the new version. */
+async function instalarAtualizacao() {
+  if (!atualizador || atualizador.info().estado !== 'pronto') throw new Error('No update is ready to install.');
+  if (!(await podeParar('Update anyway'))) return false;
+  quitting = true;
+  try { await engine.shutdown(); } catch {}
+  atualizador.instalarAgora();
+  return true;
 }
 
 app.whenReady().then(async () => {
@@ -245,6 +264,13 @@ app.whenReady().then(async () => {
     onState: (s) => { send('estado', s); updateTray(s); },
   });
   // after any login (QR, phone or reconnect) the drive is mounted automatically
+  engine.versaoApp = app.getVersion();
+  // updates: the installed app updates itself; the portable one shows a download link
+  if (app.isPackaged || process.env.TELEDISK_UPDATER_DEV) {
+    atualizador = new Atualizador({ versao: app.getVersion(), portatil: !!portableDir, log: (...a) => writeLog(a.join(' ')), onChange: () => engine._emit() });
+    engine.infoAtualizacao = () => atualizador.info();
+    atualizador.iniciar();
+  }
   engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
   if (!process.argv.includes('--hidden')) createWindow(); // started with Windows: only the tray icon, no window yet
   tray = new Tray(nativeImage.createFromPath(iconPath));
@@ -312,6 +338,12 @@ ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
 ipcMain.handle('abrirLink', wrap((which) => shell.openExternal(REPO_URL)));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
+ipcMain.handle('atualizacaoVerificar', wrap(() => (atualizador ? atualizador.verificar() : null)));
+ipcMain.handle('atualizacaoInstalar', wrap(() => instalarAtualizacao()));
+ipcMain.handle('atualizacaoAbrir', wrap(() => {
+  const url = atualizador && atualizador.info().url;
+  if (url && url.startsWith('https://github.com/')) shell.openExternal(url); // only the project's GitHub page
+}));
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
   autoStart: app.getLoginItemSettings().openAtLogin,

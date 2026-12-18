@@ -157,3 +157,7 @@ button.perigo:hover { background: #ff4d7d33; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* update banner */
+.aviso.atualizacao { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; background: #ffffff0d; border-color: #ffffff55; color: var(--texto); }
+.aviso.atualizacao span { flex: 1 1 320px; }

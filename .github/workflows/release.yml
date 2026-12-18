@@ -1,0 +1,99 @@
+name: Release
+
+# Builds the installer and the portable .exe and publishes them on the Releases page.
+# Runs when a version tag (v1.2.3) is pushed: "npm run release" does that for you.
+# Installed copies of TeleDisk read latest.yml from the newest release and update themselves.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   TELEDISK_API_ID, TELEDISK_API_HASH  - the Telegram app key from my.telegram.org
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)build, e.g. v0.11.0'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+
+env:
+  RCLONE_VERSION: '1.76.1'
+  RCLONE_SHA256: 'dd427474e0cdb8bf1461c742340c893f153ec7bede92e5c1c80659248ec1dfa8'
+  WINFSP_URL: 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi'
+  WINFSP_SHA256: '36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19'
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Tag matches package.json
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne $env:TAG) { throw "Tag $env:TAG does not match package.json version $v" }
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:unit
+
+      - name: Download rclone and WinFsp (checksums pinned)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force tmp | Out-Null
+          Invoke-WebRequest "https://downloads.rclone.org/v$env:RCLONE_VERSION/rclone-v$env:RCLONE_VERSION-windows-amd64.zip" -OutFile tmp/rclone.zip
+          if ((Get-FileHash tmp/rclone.zip -Algorithm SHA256).Hash -ne $env:RCLONE_SHA256) { throw 'rclone checksum mismatch' }
+          Expand-Archive tmp/rclone.zip -DestinationPath tmp/rclone
+          Copy-Item (Get-ChildItem tmp/rclone -Recurse -Filter rclone.exe | Select-Object -First 1).FullName vendor/rclone.exe
+          Invoke-WebRequest $env:WINFSP_URL -OutFile vendor/winfsp.msi
+          if ((Get-FileHash vendor/winfsp.msi -Algorithm SHA256).Hash -ne $env:WINFSP_SHA256) { throw 'WinFsp checksum mismatch' }
+
+      - name: Telegram API key
+        shell: pwsh
+        env:
+          API_ID: ${{ secrets.TELEDISK_API_ID }}
+          API_HASH: ${{ secrets.TELEDISK_API_HASH }}
+        run: |
+          if (-not $env:API_ID -or -not $env:API_HASH) { throw 'Add the TELEDISK_API_ID and TELEDISK_API_HASH secrets in Settings > Secrets and variables > Actions' }
+          node build/set-api-key.js $env:API_ID $env:API_HASH | Out-Null
+
+      - name: Build
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:TAG.Substring(1)
+          $inst = "dist/TeleDisk-$v-installer.exe"; $port = "dist/TeleDisk-$v-portable.exe"
+          foreach ($f in @($inst, "$inst.blockmap", $port, 'dist/latest.yml')) { if (-not (Test-Path $f)) { throw "missing $f" } }
+          # fixed names, so .../releases/latest/download/TeleDisk-Installer.exe always gets the newest one
+          Copy-Item $inst dist/TeleDisk-Installer.exe
+          Copy-Item $port dist/TeleDisk-Portable.exe
+          (Get-Content build/release-notes.template.md -Raw).Replace('{{VERSION}}', $v) | Set-Content tmp/notes.md -Encoding utf8
+          $files = @($inst, "$inst.blockmap", $port, 'dist/latest.yml', 'dist/TeleDisk-Installer.exe', 'dist/TeleDisk-Portable.exe')
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @files --clobber
+            gh release edit $env:TAG --notes-file tmp/notes.md
+          } else {
+            gh release create $env:TAG @files --title "TeleDisk $v (beta)" --notes-file tmp/notes.md --latest
+          }

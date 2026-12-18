@@ -195,4 +195,40 @@ const flood = (s) => Object.assign(new Error('FLOOD_WAIT'), { seconds: s, errorM
   await tg.findLatestIndex(41, { rapido: true });
   assert.ok(buscas >= 1, 'a different pin falls back to the search');
   console.log('OK: quick index check through the pinned message');
+
+  // ---------- updates ----------
+  const { Atualizador, compararVersoes } = require('../src/updater');
+  assert.ok(compararVersoes('v0.11.1', '0.11.0') > 0 && compararVersoes('0.10.9', '0.11.0') < 0 && compararVersoes('v1.0.0', '1.0.0') === 0);
+  assert.ok(compararVersoes('0.12.0', '0.9.9') > 0, 'numeric, not alphabetical');
+  // portable: only looks at the latest release
+  const resposta = (status, corpo) => async () => ({ status, ok: status < 400, json: async () => corpo });
+  let port = new Atualizador({ versao: '0.11.0', portatil: true, buscar: resposta(200, { tag_name: 'v0.12.0', html_url: 'https://github.com/Hashem6060/TeleDisk/releases/tag/v0.12.0' }) });
+  let inf = await port.verificar();
+  assert.strictEqual(inf.estado, 'disponivel'); assert.strictEqual(inf.nova, '0.12.0');
+  port = new Atualizador({ versao: '0.11.0', portatil: true, buscar: resposta(200, { tag_name: 'v0.11.0' }) });
+  assert.strictEqual((await port.verificar()).estado, 'atual');
+  port = new Atualizador({ versao: '0.11.0', portatil: true, buscar: resposta(404, {}) });
+  assert.strictEqual((await port.verificar()).estado, 'atual', 'no release yet is not an error');
+  port = new Atualizador({ versao: '0.11.0', portatil: true, buscar: async () => { throw new Error('offline'); } });
+  inf = await port.verificar();
+  assert.strictEqual(inf.estado, 'erro'); assert.strictEqual(inf.erro, 'offline');
+  // installed: download in the background, then "Restart and update"
+  const { EventEmitter } = require('events');
+  const au = new EventEmitter();
+  let instalou = null;
+  au.checkForUpdates = async () => { au.emit('update-available', { version: '0.12.0' }); au.emit('download-progress', { percent: 50 }); };
+  au.quitAndInstall = (silencioso, reabrir) => { instalou = [silencioso, reabrir]; };
+  const inst = new Atualizador({ versao: '0.11.0', portatil: false, autoUpdater: au });
+  inst._prepararAutoUpdater();
+  assert.strictEqual(au.autoDownload, true); assert.strictEqual(au.autoInstallOnAppQuit, true);
+  inf = await inst.verificar();
+  assert.strictEqual(inf.estado, 'baixando'); assert.strictEqual(inf.progresso, 50);
+  assert.throws(() => inst.instalarAgora(), /No update is ready/);
+  au.emit('update-downloaded', { version: '0.12.0' });
+  assert.strictEqual(inst.info().estado, 'pronto');
+  au.emit('error', new Error('later network error'));
+  assert.strictEqual(inst.info().estado, 'pronto', 'an error after the download does not lose the ready update');
+  inst.instalarAgora();
+  assert.deepStrictEqual(instalou, [true, true], 'silent install, then TeleDisk starts again');
+  console.log('OK: updates (installed and portable)');
 })().catch((e) => { console.error('FAILED:', e); process.exit(1); });

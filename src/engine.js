@@ -103,6 +103,8 @@ class Engine {
       activity: this._atividadeVisivel(),
       log: this.logLines.slice(-80),
       logVer: this.logVer || 0,
+      atualizacao: this.infoAtualizacao ? this.infoAtualizacao() : null,
+      versao: this.versaoApp || null,
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,

@@ -97,6 +97,7 @@ function render(s) {
   $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${s.previas.arquivos.toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderCifra(s.cifra);
+  renderAtualizacao(s.atualizacao, s.versao);
 
   renderStatus(s, logado);
   renderAtividade(s.activity);
@@ -241,6 +242,28 @@ $('btSalvarOpc').onclick = async () => {
   toast(r.remontar === 'feito' ? 'Settings saved. The drive was remounted with the new mode.' : r.remontar === 'depois' ? 'Settings saved. The new mode applies once uploads finish and the drive is mounted again.' : 'Settings saved.');
   carregarOpcoes();
 };
+
+// ---------- updates ----------
+function renderAtualizacao(u, versao) {
+  $('infoVersao').textContent = versao ? `You have TeleDisk ${versao}.` : '';
+  const pronta = u && u.estado === 'pronto', disponivel = u && u.estado === 'disponivel';
+  $('avisoAtualizacao').classList.toggle('oculto', !(pronta || disponivel));
+  $('btAtualizarAgora').classList.toggle('oculto', !pronta);
+  $('btBaixarAtualizacao').classList.toggle('oculto', !disponivel);
+  if (pronta) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is ready. Restart to update (the drive is unmounted for a moment), or it installs the next time you quit TeleDisk.`;
+  else if (disponivel) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is available. This portable version cannot update itself: download the new one.`;
+  $('btVerificarAtualizacao').disabled = !u || ['verificando', 'baixando'].includes(u.estado);
+  $('infoAtualizacao').textContent = !u ? 'Automatic updates only work in the installed or portable app, not in development mode.'
+    : { verificando: 'Checking for updates...', atual: 'You have the latest version. TeleDisk checks for updates on its own every few hours.', baixando: `Downloading TeleDisk ${u.nova}... ${u.progresso}%`,
+      pronto: `TeleDisk ${u.nova} is downloaded and ready to install.`, disponivel: `TeleDisk ${u.nova} is available to download.`,
+      erro: `Could not check for updates: ${u.erro || 'unknown error'}. It will try again later.`, parado: 'TeleDisk checks for updates shortly after it starts.' }[u.estado] || '';
+}
+$('btVerificarAtualizacao').onclick = () => chamar($('btVerificarAtualizacao'), 'atualizacaoVerificar');
+$('btAtualizarAgora').onclick = async () => {
+  if (!confirm('Restart TeleDisk now to install the update? The drive is unmounted and mounted again by the new version.')) return;
+  await chamar($('btAtualizarAgora'), 'atualizacaoInstalar');
+};
+$('btBaixarAtualizacao').onclick = () => api.atualizacaoAbrir();
 
 // ---------- optional encryption ----------
 function renderCifra(c) {

@@ -74,6 +74,11 @@
   <!-- Dashboard -->
   <section id="telaUnidade" class="tela oculto">
     <div class="aviso beta">⚠️ <b>Beta version.</b> TeleDisk is still being tested: only use files you have a copy of somewhere else. Do not put your only personal or important files here for now.</div>
+    <div class="aviso atualizacao oculto" id="avisoAtualizacao">
+      <span id="txtAtualizacao"></span>
+      <button class="prim" id="btAtualizarAgora">Restart and update</button>
+      <button class="prim oculto" id="btBaixarAtualizacao">Download</button>
+    </div>
     <div class="disco" id="disco">
       <div class="disco-icone"><img src="../assets/icon.png" alt=""></div>
       <div class="disco-info">
@@ -210,6 +215,12 @@
           <div class="acoes"><button class="sec" id="btCifraTrocar">Change password</button></div>
         </details>
       </div>
+    </div>
+    <div class="cartao">
+      <h2>Updates</h2>
+      <p class="dica" id="infoVersao"></p>
+      <p class="dica" id="infoAtualizacao"></p>
+      <div class="acoes"><button class="sec" id="btVerificarAtualizacao">Check for updates</button></div>
     </div>
     <div class="cartao">
       <h2>Account and data</h2>

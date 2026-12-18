@@ -10,7 +10,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Hashem6060/TeleDisk">github.com/Hashem6060/TeleDisk</a>
+  <a href="https://github.com/Hashem6060/TeleDisk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Hashem6060/TeleDisk/ci.yml?branch=main&label=CI&logo=github" alt="CI"></a>
+  <a href="https://github.com/Hashem6060/TeleDisk/releases/latest"><img src="https://img.shields.io/github/v/release/Hashem6060/TeleDisk?label=release&color=orange" alt="Latest release"></a>
+  <a href="https://github.com/Hashem6060/TeleDisk/releases"><img src="https://img.shields.io/github/downloads/Hashem6060/TeleDisk/total?label=downloads&color=orange" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Hashem6060/TeleDisk?label=license&color=orange" alt="License"></a>
+  <a href="NOTES.md"><img src="https://img.shields.io/badge/docs-notes-orange" alt="Docs"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue" alt="Windows 10 | 11">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Hashem6060/TeleDisk/releases/latest/download/TeleDisk-Installer.exe"><b>⬇ Download the installer</b></a> ·
+  <a href="https://github.com/Hashem6060/TeleDisk/releases/latest/download/TeleDisk-Portable.exe">Portable version</a> ·
+  <a href="https://github.com/Hashem6060/TeleDisk/releases">All releases</a>
 </p>
 
 > [!WARNING]
@@ -19,6 +30,7 @@
 ---
 
 ## Contents
+- [Download](#download)
 - [What it is](#what-it-is)
 - [Features](#features)
 - [How it works](#how-it-works)
@@ -28,6 +40,21 @@
 - [Project structure](#project-structure)
 - [Security and privacy](#security-and-privacy)
 - [License](#license)
+
+---
+
+## Download
+
+Get the newest version from the [Releases page](https://github.com/Hashem6060/TeleDisk/releases/latest):
+
+| File | What it is |
+|---|---|
+| [**TeleDisk-Installer.exe**](https://github.com/Hashem6060/TeleDisk/releases/latest/download/TeleDisk-Installer.exe) | Recommended. Installs TeleDisk and WinFsp, and **updates itself** when a new version comes out. |
+| [TeleDisk-Portable.exe](https://github.com/Hashem6060/TeleDisk/releases/latest/download/TeleDisk-Portable.exe) | No installation; data stays in `TeleDisk-data` next to the .exe. Tells you when an update exists, but you download it yourself. |
+
+Windows 10 and 11 (64-bit). If Windows shows "Windows protected your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
+
+**Updates:** the installed version checks GitHub a little after it starts and every few hours, downloads a new version in the background, and installs it when you quit TeleDisk, or right away with **Restart and update**. You can also check by hand in Settings › Updates.
 
 ---
 
