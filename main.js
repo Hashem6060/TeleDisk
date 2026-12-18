@@ -302,7 +302,7 @@ function traduz(e) {
     PHONE_CODE_INVALID: 'Wrong code.',
     PHONE_CODE_EXPIRED: 'The code expired. Request a new one.',
     PASSWORD_HASH_INVALID: 'Wrong two-step verification password.',
-    API_ID_INVALID: 'The Telegram API key (api_id / api_hash) is invalid. Check the key you saved with build/set-api-key.js.',
+    API_ID_INVALID: 'Telegram rejected this API key (api_id / api_hash). Check both values at my.telegram.org > API development tools and enter them again.',
     FLOOD_WAIT: 'Too many attempts. Wait a few minutes.',
     PHONE_NUMBER_BANNED: 'Telegram has banned this number.',
   };
@@ -337,9 +337,11 @@ ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
 ipcMain.handle('abrirLink', wrap((which) => shell.openExternal(REPO_URL)));
+ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.salvarChaveApi(id, hash)));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
 ipcMain.handle('atualizacaoVerificar', wrap(() => (atualizador ? atualizador.verificar() : null)));
 ipcMain.handle('atualizacaoInstalar', wrap(() => instalarAtualizacao()));
+ipcMain.handle('abrirTelegramApi', wrap(() => shell.openExternal('https://my.telegram.org/apps')));
 ipcMain.handle('atualizacaoAbrir', wrap(() => {
   const url = atualizador && atualizador.info().url;
   if (url && url.startsWith('https://github.com/')) shell.openExternal(url); // only the project's GitHub page

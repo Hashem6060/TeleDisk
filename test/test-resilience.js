@@ -231,4 +231,18 @@ const flood = (s) => Object.assign(new Error('FLOOD_WAIT'), { seconds: s, errorM
   inst.instalarAgora();
   assert.deepStrictEqual(instalou, [true, true], 'silent install, then TeleDisk starts again');
   console.log('OK: updates (installed and portable)');
+
+  // ---------- the user's own API key (public downloads ship without one) ----------
+  const salvos = [];
+  const engK = new Engine({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tdkey-')), rclonePath: 'x', config: {}, saveConfig: (c) => salvos.push({ ...c }) });
+  assert.throws(() => engK.salvarChaveApi('abc', '0123456789abcdef0123456789abcdef'), /api_id/);
+  assert.throws(() => engK.salvarChaveApi('1234567', 'not-a-hash'), /api_hash/);
+  engK.salvarChaveApi(' 1234567 ', '0123456789ABCDEF0123456789ABCDEF');
+  assert.deepStrictEqual(engK._api(), { apiId: '1234567', apiHash: '0123456789abcdef0123456789abcdef' }, 'trimmed and lower-cased');
+  assert.strictEqual(salvos.at(-1).apiHash, '0123456789abcdef0123456789abcdef', 'saved to the config (main encrypts apiHash)');
+  assert.ok(engK.state().apiPropria && engK.state().hasApi);
+  engK.status = 'conectado';
+  assert.throws(() => engK.salvarChaveApi('7654321', '0123456789abcdef0123456789abcdef'), /Sign out first/);
+  clearTimeout(engK._emitT);
+  console.log('OK: the user enters their own API key');
 })().catch((e) => { console.error('FAILED:', e); process.exit(1); });

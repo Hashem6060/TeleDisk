@@ -86,6 +86,7 @@ class Engine {
       semRede: !!this._semRede,
       user: this.user,
       hasApi: !!this._api(),
+      apiPropria: !!(this.config.apiId && this.config.apiHash),
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
@@ -207,7 +208,25 @@ class Engine {
     return this._cifraInfo();
   }
 
-  /** A key set in the config (advanced) takes priority; otherwise the one saved with build/set-api-key.js. */
+  /**
+   * The user's own Telegram app key (entered on the first start; public downloads ship without one).
+   * Only while signed out: the saved login belongs to the key it was made with.
+   */
+  salvarChaveApi(apiId, apiHash) {
+    const id = String(apiId || '').trim(), hash = String(apiHash || '').trim().toLowerCase();
+    if (!/^\d{3,12}$/.test(id)) throw new Error('The api_id is a number (usually 5 to 10 digits). Copy it from my.telegram.org > API development tools.');
+    if (!/^[a-f0-9]{32}$/.test(hash)) throw new Error('The api_hash has 32 characters (0-9 and a-f). Copy it from my.telegram.org > API development tools.');
+    if (!['desconectado', 'aguardando-qr'].includes(this.status)) throw new Error('Sign out first to change the API key.');
+    this.cancelQr();
+    if (this.tg) { this.tg.disconnect(); this.tg = null; }
+    this.config.apiId = id; this.config.apiHash = hash;
+    this.saveConfig(this.config);
+    this.log(`Telegram API key saved (api_id ${id}).`);
+    this._emit();
+    return true;
+  }
+
+  /** A key set in the config (the user's own) takes priority; otherwise one bundled in a private build (build/set-api-key.js). */
   _api() {
     if (this.config.apiId && this.config.apiHash) return { apiId: this.config.apiId, apiHash: this.config.apiHash };
     return readApiKey();

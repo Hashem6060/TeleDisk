@@ -32,7 +32,21 @@
     <h1>Sign in to <span class="neon">Telegram</span></h1>
     <p class="sub">After you sign in everything is automatic: the private channel <b>TeleDisk</b> is created in your account and the drive is mounted.</p>
     <div class="aviso beta">⚠️ <b>Beta version.</b> TeleDisk is still being tested: only use files you have a copy of somewhere else. Do not put your only personal or important files here for now.</div>
-    <p class="erro-inline oculto" id="semChave">The Telegram API key is missing. Get your own at my.telegram.org, then run: <b>node build/set-api-key.js &lt;api_id&gt; &lt;api_hash&gt;</b></p>
+    <div class="cartao oculto" id="passoChave">
+      <h2>Your Telegram API key</h2>
+      <p class="dica">TeleDisk needs a free key from Telegram to work. You make it once, with your own account, and it stays only on this computer.</p>
+      <ol class="passos">
+        <li>Open <a href="#" id="lnkTelegramApi">my.telegram.org</a> and sign in with your phone number (the code arrives in the Telegram app).</li>
+        <li>Click <b>API development tools</b>. If asked, fill in any app name (e.g. <i>TeleDisk</i>) and short name, and click <b>Create application</b>.</li>
+        <li>Copy <b>App api_id</b> and <b>App api_hash</b> into the boxes below.</li>
+      </ol>
+      <div class="linha">
+        <label>api_id<input id="apiId" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="1234567"></label>
+        <label class="largo">api_hash<input id="apiHash" autocomplete="off" spellcheck="false" placeholder="32 characters (0-9, a-f)"></label>
+      </div>
+      <p class="erro-inline oculto"></p>
+      <div class="acoes"><button class="prim" id="btSalvarChave">Save and continue</button><button class="sec oculto" id="btCancelarChave">Cancel</button></div>
+    </div>
     <div class="cartao oculto" id="passoReconectando">
       <h2>Signing in to your account...</h2>
       <p class="dica" id="dicaReconectando">Using the saved login. You don't need to scan again.</p>
@@ -43,6 +57,7 @@
       <button class="aba ativo" data-aba="qr">QR code</button>
       <button class="aba" data-aba="tel">Phone</button>
     </div>
+    <p class="dica oculto" id="trocarChave"><a href="#" id="lnkTrocarChave">Use a different Telegram API key</a></p>
     <div class="cartao qrcartao" id="passoQr">
       <div class="qrbox"><img id="qrImg" alt="Login QR code"><div id="qrCarregando" class="qrcarr">Generating QR code…</div></div>
       <ol class="passos">

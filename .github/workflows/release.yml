@@ -4,8 +4,8 @@ name: Release
 # Runs when a version tag (v1.2.3) is pushed: "npm run release" does that for you.
 # Installed copies of TeleDisk read latest.yml from the newest release and update themselves.
 #
-# Needs two repository secrets (Settings > Secrets and variables > Actions):
-#   TELEDISK_API_ID, TELEDISK_API_HASH  - the Telegram app key from my.telegram.org
+# Public builds contain NO Telegram API key: each user enters their own on the first start
+# (a key inside a public .exe can be extracted by anyone). The build fails if a key file is present.
 
 on:
   push:
@@ -64,17 +64,18 @@ jobs:
           Invoke-WebRequest $env:WINFSP_URL -OutFile vendor/winfsp.msi
           if ((Get-FileHash vendor/winfsp.msi -Algorithm SHA256).Hash -ne $env:WINFSP_SHA256) { throw 'WinFsp checksum mismatch' }
 
-      - name: Telegram API key
+      - name: No API key in a public build
         shell: pwsh
-        env:
-          API_ID: ${{ secrets.TELEDISK_API_ID }}
-          API_HASH: ${{ secrets.TELEDISK_API_HASH }}
-        run: |
-          if (-not $env:API_ID -or -not $env:API_HASH) { throw 'Add the TELEDISK_API_ID and TELEDISK_API_HASH secrets in Settings > Secrets and variables > Actions' }
-          node build/set-api-key.js $env:API_ID $env:API_HASH | Out-Null
+        run: if (Test-Path src/api-key.dat) { throw 'src/api-key.dat must never be bundled into a public release' }
 
       - name: Build
         run: npx electron-builder --win nsis portable --publish never
+
+      - name: Check the package has no API key
+        shell: pwsh
+        run: |
+          npx asar list dist/win-unpacked/resources/app.asar > tmp/asar.txt
+          if (Select-String -Path tmp/asar.txt -Pattern 'api-key\.dat' -Quiet) { throw 'an API key file ended up in the package' }
 
       - name: Publish the release
         shell: pwsh

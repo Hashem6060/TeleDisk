@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('api', {
   sair: call('sair'),
   abrirLink: call('abrirLink'),
   abrirDados: call('abrirDados'),
+  salvarChaveApi: call('salvarChaveApi'),
+  abrirTelegramApi: call('abrirTelegramApi'),
   atualizacaoVerificar: call('atualizacaoVerificar'),
   atualizacaoInstalar: call('atualizacaoInstalar'),
   atualizacaoAbrir: call('atualizacaoAbrir'),

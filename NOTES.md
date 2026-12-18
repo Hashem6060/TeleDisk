@@ -6,8 +6,10 @@ Overview, download, and build instructions: see [README.md](README.md).
 
 - Never use `fs.*Sync` on drive letters in the main process: it serves the drive's files itself, and a synchronous
   call freezes everything (deadlock). Use `fs.promises`.
-- The Telegram app key (`src/api-key.dat`) is per build and **never goes into the repository**. Save it with
-  `node build/set-api-key.js <api_id> <api_hash>`. Never use keys of official Telegram apps.
+- Public releases carry **no** Telegram API key: each user enters their own on the first start (`Engine.salvarChaveApi`,
+  saved in config as `apiId` + encrypted `apiHash`). `src/api-key.dat` (`node build/set-api-key.js <api_id> <api_hash>`) is
+  only for private builds, **never goes into the repository** and the release workflow fails if it exists. Never use keys of
+  official Telegram apps.
 - No personal data in the published app: phone number examples are always `+1 555 000 0000`.
 - `vendor/rclone.exe` and `vendor/winfsp.msi` are bundled into the .exe but are not kept in git.
 - App data: installed → `%APPDATA%\teledisk\data`; portable → `TeleDisk-data` next to the .exe
@@ -19,8 +21,8 @@ Overview, download, and build instructions: see [README.md](README.md).
 - `npm test`: tests (sync, folders, login/cache, icons, and the real drive with fake storage; the last one needs WinFsp)
 - `build.bat`: builds `dist\TeleDisk-<version>-installer.exe` and `-portable.exe`
 - `npm run release` (or `-- minor`, `-- major`, `-- 1.2.3`, `-- current`): bumps the version, commits, tags `vX.Y.Z` and pushes.
-  GitHub Actions (`.github/workflows/release.yml`) then downloads rclone/WinFsp (pinned SHA-256), writes the API key from the
-  `TELEDISK_API_ID` / `TELEDISK_API_HASH` repository secrets, builds, and creates the Release with the installer, the portable
+  GitHub Actions (`.github/workflows/release.yml`) then downloads rclone/WinFsp (pinned SHA-256), checks that no API key is
+  bundled, builds, and creates the Release with the installer, the portable
   .exe, fixed-name copies (`TeleDisk-Installer.exe`, `TeleDisk-Portable.exe`) and `latest.yml` + `.blockmap` for the updater.
 - Automatic updates (`src/updater.js`): installed copies use electron-updater (GitHub provider, `latest.yml`); the portable .exe
   only checks the latest release and links to it. Never publish a Release by hand without `latest.yml`.

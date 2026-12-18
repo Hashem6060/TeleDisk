@@ -43,8 +43,17 @@ function render(s) {
   $('usuario').innerHTML = s.user ? `Signed in as<br><b></b>` : '';
   if (s.user) $('usuario').querySelector('b').textContent = s.user.name || s.user.phone;
 
-  $('semChave').classList.toggle('oculto', !!s.hasApi);
   if (!logado) {
+    // no key yet (public download) or the user asked to change it: the key screen comes first
+    const pedeChave = !s.hasApi || (trocandoChave && ['desconectado', 'aguardando-qr'].includes(s.status));
+    $('passoChave').classList.toggle('oculto', !pedeChave);
+    $('btCancelarChave').classList.toggle('oculto', !s.hasApi);
+    $('trocarChave').classList.toggle('oculto', pedeChave || !['desconectado', 'aguardando-qr'].includes(s.status));
+    if (pedeChave) {
+      mostrar('telaLogin');
+      for (const id of ['passoReconectando', 'abas', 'passoQr', 'passoTel', 'passoCod', 'passoSenha']) $(id).classList.add('oculto');
+      return renderResto(s, logado);
+    }
     mostrar('telaLogin');
     const reconectando = s.status === 'reconectando';
     $('passoReconectando').classList.toggle('oculto', !reconectando);
@@ -66,6 +75,10 @@ function render(s) {
     mostrar({ unidade: 'telaUnidade', sync: 'telaSync', opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual]);
     renderSync(s.sync);
   }
+  renderResto(s, logado);
+}
+
+function renderResto(s, logado) {
 
   // drive panel
   const m = s.mounted;
@@ -242,6 +255,20 @@ $('btSalvarOpc').onclick = async () => {
   toast(r.remontar === 'feito' ? 'Settings saved. The drive was remounted with the new mode.' : r.remontar === 'depois' ? 'Settings saved. The new mode applies once uploads finish and the drive is mounted again.' : 'Settings saved.');
   carregarOpcoes();
 };
+
+// ---------- the user's own Telegram API key ----------
+let trocandoChave = false;
+$('lnkTelegramApi').onclick = (e) => { e.preventDefault(); api.abrirTelegramApi(); };
+$('lnkTrocarChave').onclick = (e) => { e.preventDefault(); trocandoChave = true; api.qrCancelar(); if (estado) render(estado); setTimeout(() => $('apiId').focus(), 50); };
+$('btCancelarChave').onclick = () => { trocandoChave = false; qrPedido = false; if (estado) render(estado); };
+$('btSalvarChave').onclick = async () => {
+  if (await chamar($('btSalvarChave'), 'salvarChaveApi', $('apiId').value, $('apiHash').value)) {
+    $('apiId').value = ''; $('apiHash').value = '';
+    trocandoChave = false; qrPedido = false;
+    toast('API key saved. Now sign in with your Telegram account.');
+  }
+};
+for (const id of ['apiId', 'apiHash']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btSalvarChave').click(); });
 
 // ---------- updates ----------
 function renderAtualizacao(u, versao) {

@@ -52,7 +52,7 @@ Get the newest version from the [Releases page](https://github.com/Hashem6060/Te
 | [**TeleDisk-Installer.exe**](https://github.com/Hashem6060/TeleDisk/releases/latest/download/TeleDisk-Installer.exe) | Recommended. Installs TeleDisk and WinFsp, and **updates itself** when a new version comes out. |
 | [TeleDisk-Portable.exe](https://github.com/Hashem6060/TeleDisk/releases/latest/download/TeleDisk-Portable.exe) | No installation; data stays in `TeleDisk-data` next to the .exe. Tells you when an update exists, but you download it yourself. |
 
-Windows 10 and 11 (64-bit). If Windows shows "Windows protected your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
+Windows 10 and 11 (64-bit). On the first start TeleDisk asks for your own free Telegram API key: see [The Telegram API key](#the-telegram-api-key). If Windows shows "Windows protected your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
 
 **Updates:** the installed version checks GitHub a little after it starts and every few hours, downloads a new version in the background, and installs it when you quit TeleDisk, or right away with **Restart and update**. You can also check by hand in Settings › Updates.
 
@@ -108,13 +108,15 @@ Every application that uses it must be **registered** at [my.telegram.org](https
 | `api_id` | a number that identifies the application to Telegram |
 | `api_hash` | a secret code that goes with the `api_id` |
 
-You register your own app once and save the key with:
+**The downloads on the Releases page contain no key.** On the first start TeleDisk asks for yours:
 
-```powershell
-node build/set-api-key.js <api_id> <api_hash>
-```
+1. Open [my.telegram.org](https://my.telegram.org) and sign in with your phone number (the code arrives in the Telegram app).
+2. Click **API development tools**, fill in any app name (e.g. *TeleDisk*) and short name, and click **Create application**.
+3. Copy **App api_id** and **App api_hash** into TeleDisk.
 
-It is stored lightly obfuscated in `src/api-key.dat`, which is **not** in the git repository. Telegram's terms ask every developer to keep their `api_hash` private, so never commit it and never publish a `.exe` containing your key unless you accept that it can be extracted. Do **not** use the keys of Telegram's official apps (Android, iPhone, Desktop): it is against the terms and can get accounts blocked.
+The key is saved only on your computer (the `api_hash` encrypted by Windows) and can be changed on the sign-in screen while signed out.
+
+**Private builds** (for yourself only) can carry a key so you are not asked for it: `node build/set-api-key.js <api_id> <api_hash>` stores it in `src/api-key.dat`, which is **not** in the git repository and is bundled by `build.bat`. Never share such a build: anyone can extract the key from the `.exe`, and Telegram's terms ask developers to keep their `api_hash` private. The release workflow refuses to build if that file is present. Do **not** use the keys of Telegram's official apps (Android, iPhone, Desktop): it is against the terms and can get accounts blocked.
 
 The key identifies the program, not you: it gives no access to any account. Each person signs in with their own account (QR code or Telegram code) and the session stays only on their computer. On your phone, under **Settings › Devices**, the login shows up as a connected device and can be ended at any time.
 
