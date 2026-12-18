@@ -136,4 +136,23 @@ const flood = (s) => Object.assign(new Error('FLOOD_WAIT'), { seconds: s, errorM
   assert.ok((await pv.ler('tdc:1', 0)).equals(blob));
   assert.deepStrictEqual(fs.readdirSync(pv.dir).filter((f) => f.endsWith('.tmp')), [], 'no temp files left behind');
   console.log('OK: preview cache accounting under concurrency');
+
+  // ---------- move/copy can never delete their own source ----------
+  const { IndexStore } = require('../src/index-store');
+  const ix = new IndexStore(path.join(tmp, 'ix.json'));
+  ix.mkdir('/a'); ix.mkdir('/a/b');
+  ix.putFile('/a/b/f.txt', { size: 3, parts: [{ msgId: 7, size: 3 }] });
+  ix.putFile('/x.txt', { size: 1, parts: [{ msgId: 8, size: 1 }] });
+  const fails = (fn) => assert.throws(fn, (e) => e.code === 'EINVAL');
+  fails(() => ix.copy('/x.txt', '/x.txt', true));        // copy onto itself
+  fails(() => ix.copy('/a', '/a/b/c', true));             // copy into itself
+  fails(() => ix.copy('/a/b', '/a', true));               // copy over a folder that holds the source
+  fails(() => ix.move('/a/b', '/a', true));               // move over a folder that holds the source
+  fails(() => ix.move('/a/b/f.txt', '/a', true));
+  assert.ok(ix.get('/a/b/f.txt') && ix.get('/x.txt'), 'sources are intact');
+  assert.deepStrictEqual(ix.stats(), { files: 2, dirs: 2, bytes: 4 });
+  ix.move('/a/b/f.txt', '/a/g.txt', false); ix.copy('/a', '/c', false);
+  assert.deepStrictEqual(ix.stats(), { files: 3, dirs: 4, bytes: 7 }, 'stats cache follows changes');
+  clearTimeout(ix._saveTimer);
+  console.log('OK: move/copy never delete their own source');
 })().catch((e) => { console.error('FAILED:', e); process.exit(1); });

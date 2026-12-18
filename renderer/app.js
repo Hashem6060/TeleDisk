@@ -16,6 +16,7 @@ const fmt = (b) => {
 function toast(msg, erro) {
   const t = $('toast');
   t.textContent = msg; t.className = 'toast' + (erro ? ' erro' : '');
+  t.setAttribute('role', erro ? 'alert' : 'status');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('oculto'), erro ? 7000 : 3500);
 }
 
@@ -96,11 +97,42 @@ function render(s) {
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderCifra(s.cifra);
 
+  renderStatus(s, logado);
+  renderAtividade(s.activity);
+  // the log is only redrawn when it changed and the Log screen is open
+  const log = $('log');
+  const txt = s.log.join('\n');
+  if (telaAtual === 'registro' && log.dataset.txt !== txt) {
+    const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
+    log.textContent = txt; log.dataset.txt = txt;
+    if (fim) log.scrollTop = log.scrollHeight;
+  }
+}
+
+const STATUS = {
+  montado: ['ok', 'Drive mounted'], conectado: ['ok', 'Connected'], reconectando: ['espera', 'Reconnecting...'],
+  'aguardando-qr': ['espera', 'Waiting for sign-in'], 'aguardando-codigo': ['espera', 'Waiting for code'], 'aguardando-senha': ['espera', 'Waiting for password'],
+  desconectado: ['off', 'Signed out'],
+};
+function renderStatus(s, logado) {
+  let [cls, txt] = STATUS[s.status] || ['off', s.status];
+  if (s.semRede) { cls = 'erro'; txt = 'No connection'; }
+  if (logado && s.mounted) txt = `Drive ${s.mounted.letter}: mounted`;
+  const el = $('statusPill');
+  el.className = 'status ' + cls;
+  el.querySelector('span').textContent = txt;
+}
+
+let atividadeAssin = '';
+function renderAtividade(lista) {
+  const assin = JSON.stringify(lista.map((a) => [a.id, a.done, a.total]));
+  if (assin === atividadeAssin) return; // nothing moved: leave the DOM alone
+  atividadeAssin = assin;
   const at = $('atividade');
-  if (!s.activity.length) at.innerHTML = '<p class="vazio">No transfers right now.</p>';
+  if (!lista.length) at.innerHTML = '<p class="vazio">No transfers right now.</p>';
   else {
     at.innerHTML = '';
-    for (const a of s.activity) {
+    for (const a of lista) {
       const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
       const el = document.createElement('div');
       el.className = 'item';
@@ -112,10 +144,6 @@ function render(s) {
       at.appendChild(el);
     }
   }
-  const log = $('log');
-  const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
-  log.textContent = s.log.join('\n');
-  if (fim) log.scrollTop = log.scrollHeight;
 }
 
 const TIPO_TRANSFERENCIA = { baixando: 'Downloading', enviando: 'Uploading', recebendo: 'Receiving' };

@@ -68,6 +68,13 @@ class Engine {
   _pastaCache() { return this.config.pastaCache || this.dataDir; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
 
+  /** WinFsp check, cached for 30 s (state() runs many times a second during transfers). */
+  _winfsp() {
+    const agora = Date.now();
+    if (!this._wf || agora - this._wf.at > 30000) this._wf = { ok: winfspInstalled(), at: agora };
+    return this._wf.ok;
+  }
+
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
@@ -90,7 +97,7 @@ class Engine {
       cachePreviasMB: this._limitePrevias(),
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
-      winfsp: winfspInstalled(),
+      winfsp: this._winfsp(),
       rclone: this.mounter.hasRclone(),
       stats: s,
       activity: this._atividadeVisivel(),

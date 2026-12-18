@@ -124,3 +124,36 @@ details summary { cursor: pointer; color: var(--destaque); font-size: 13px; marg
 #avisoWinfsp span { flex: 1 1 320px; }
 #listaPastas .conv { cursor: default; }
 #listaPastas button { padding: 6px 12px; font-size: 12px; }
+
+/* ---------- polish ---------- */
+.status { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--suave); background: var(--painel2); border: 1px solid var(--borda); border-radius: 999px; padding: 6px 12px; align-self: flex-start; margin-top: auto; }
+.status + .usuario { margin-top: 0; }
+.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--suave); flex: none; }
+.status.ok i { background: #4ade80; box-shadow: 0 0 0 3px #4ade8026; }
+.status.ok { color: var(--texto); }
+.status.espera i { background: var(--amarelo); animation: pulsa 1.6s ease-in-out infinite; }
+.status.erro i { background: var(--rosa); }
+.status.erro { color: #ffc2d1; }
+@keyframes pulsa { 50% { opacity: .35; } }
+
+.nav { transition: background .15s, color .15s; }
+button:focus-visible, a:focus-visible, summary:focus-visible, .conv:focus-within { outline: 2px solid var(--destaque); outline-offset: 2px; }
+input:focus-visible, select:focus-visible { outline: none; }
+button.prim:active, button.sec:active, button.perigo:active { transform: translateY(1px); }
+button.perigo:hover { background: #ff4d7d33; }
+.cartao, .numero { transition: border-color .2s; }
+.cartao:hover, .numero:hover { border-color: #3a3a3a; }
+.disco { transition: border-color .3s, box-shadow .3s; }
+.disco.montado { box-shadow: 0 0 0 1px #ffffff22, 0 12px 40px #ffffff0d; }
+.barra i { transition: width .4s ease; }
+.toast { animation: entra .2s ease-out; }
+@keyframes entra { from { opacity: 0; transform: translateY(8px); } }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 10px; border: 2px solid var(--fundo); }
+::-webkit-scrollbar-thumb:hover { background: #3a3a3a; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

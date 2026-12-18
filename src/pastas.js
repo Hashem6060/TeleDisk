@@ -297,10 +297,26 @@ class Pastas {
     return e;
   }
 
+  /** Files per root folder, in one pass over the index; cached until the tree changes (the UI asks often). */
+  _contagem() {
+    const ix = this.index;
+    if (this._cont && this._cont.v === ix.versao && this._cont.ix === ix) return this._cont.mapa;
+    const mapa = new Map();
+    for (const n of ix.nodes.values()) {
+      if (n.type !== 'file') continue;
+      const k = keyOf(n.path), i = k.indexOf('/', 1);
+      if (i < 0) continue; // file in the drive root
+      const top = k.slice(0, i);
+      mapa.set(top, (mapa.get(top) || 0) + 1);
+    }
+    this._cont = { v: ix.versao, ix, mapa };
+    return mapa;
+  }
+
   lista() {
+    const cont = this._contagem();
     return Object.entries(this.mapa()).map(([k, e]) => {
-      let arquivos = 0;
-      if (!e.off) for (const n of this.index.nodes.values()) if (n.type === 'file' && keyOf(n.path).startsWith(k + '/')) arquivos++;
+      const arquivos = e.off ? 0 : cont.get(k) || 0;
       return { chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos };
     }).sort((a, b) => a.path.localeCompare(b.path, 'en'));
   }

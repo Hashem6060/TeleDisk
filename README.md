@@ -42,7 +42,7 @@ Telegram does not limit the total space you can use, only the size of each file 
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support. The saved login signs in automatically after a restart; without internet it keeps retrying and never loses the login.
 - **A real drive in Explorer:** pick the letter you like; it can be mounted automatically on startup.
 - **Direct upload, nothing on the C: drive:** when you copy to the drive the file goes straight to Telegram, with no temporary copy and no cache on your disk. It can take longer but uses no space. If you prefer, turn on **With disk cache** (fast copy and in-place editing of files) and choose the cache size and folder, even on another drive.
-- **Optional encryption:** turn it on in Settings and every file is encrypted on your PC (AES-256) before it goes to Telegram. Telegram only holds a scrambled file with a random name: nobody can open it, not even Telegram. It only opens through TeleDisk, with your account and your password.
+- **Optional encryption:** turn it on in Settings and every file is encrypted on your PC (AES-256) before it goes to Telegram. Telegram only holds a scrambled file with a random name: nobody can open it, not even Telegram. It only opens through TeleDisk, with your account and your password. Note: the file *contents* are encrypted, but the drive's index (file and folder names, sizes) is stored unencrypted in the channel.
 - **Files of any size:** split into parts of up to 1.9 GB without you noticing (the Telegram limit is 2 GB per file).
 - **Move, rename and copy without re-uploading:** only the index changes.
 - **Sync what is already on Telegram:** brings files from Saved Messages, groups and channels into the drive, organized as Photos, Videos, Music, Documents, Programs, Archives and Other, using no extra space. Can run on a schedule (every 5 minutes up to once a day, or daily at a set time).
@@ -161,7 +161,7 @@ Important code rule: never use `fs.*Sync` on drive letters in the main process. 
 
 - **Everyone uses their own account.** Channel, index and session stay only on the user's computer and account.
 - **The session is encrypted by Windows** (DPAPI, through Electron's `safeStorage`), with a backup copy of the config file. Lost your PC? End the session on your phone under Settings › Devices.
-- **Optional file encryption** with your own password: not even Telegram can open the contents.
+- **Optional file encryption** with your own password: not even Telegram can open the contents. File and folder names stay visible in the index saved in the channel.
 - **The program never asks for your account password**, only the Telegram code or your two-step password, if you have one.
 - **No telemetry** and no third-party server in the middle: the PC talks directly to Telegram.
 - **Beta:** do not use it as the only place for your important files.

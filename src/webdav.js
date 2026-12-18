@@ -8,6 +8,7 @@ const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
 
 const PART_SIZE = 1900 * 1024 * 1024; // below Telegram's 2 GB per-file limit
 const FAKE_TOTAL = 1024 ** 5; // 1 PB: Windows shows the drive as "infinite"
+const MAX_CORPO = 1024 * 1024;
 
 const esc = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
 const hrefOf = (p, isDir) => {
@@ -103,8 +104,14 @@ class DriveServer {
     }
   }
 
+  /** Small XML bodies (PROPFIND, LOCK...). Anything past 1 MB is drained and ignored, never held in memory. */
   _readBody(req) {
-    return new Promise((resolve) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => resolve(Buffer.concat(ch).toString('utf8'))); req.on('close', () => resolve('')); }); // 'close' also fires if the client aborted
+    return new Promise((resolve) => {
+      const ch = []; let tam = 0;
+      req.on('data', (c) => { tam += c.length; if (tam <= MAX_CORPO) ch.push(c); });
+      req.on('end', () => resolve(tam <= MAX_CORPO ? Buffer.concat(ch).toString('utf8') : ''));
+      req.on('close', () => resolve('')); // 'close' also fires if the client aborted
+    });
   }
 
   _propXml(node) {
@@ -184,7 +191,7 @@ class DriveServer {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': size === 0 ? 0 : end - start + 1,
       'Accept-Ranges': 'bytes',
-      'Last-Modified': new Date(node.mtime).toUTCString(),
+      'Last-Modified': new Date(node.mtime || Date.now()).toUTCString(),
       ETag: `"${(node.parts || []).map(tagParte).join('-')}-${size}"`,
     };
     if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;

@@ -107,7 +107,14 @@ let engine = null;
 let quitting = false;
 let config = {};
 
-function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+// While the window is hidden (tray) the state is not pushed to it: it only gets the latest one when shown again.
+// This keeps the UI from re-rendering several times a second during transfers nobody is looking at.
+let estadoPendente = null;
+function send(ch, data) {
+  if (!win || win.isDestroyed()) return;
+  if (ch === 'estado' && !win.isVisible()) { estadoPendente = data; return; }
+  win.webContents.send(ch, data);
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -128,6 +135,7 @@ function createWindow() {
       quitting = true; app.exit(0);
     }, 2500));
   }
+  win.on('show', () => { if (estadoPendente) { const s = estadoPendente; estadoPendente = null; send('estado', s); } });
   win.on('close', (e) => {
     if (quitting) return;
     e.preventDefault();
@@ -167,6 +175,7 @@ function instalarWinfsp() {
     const ok = winfspInstalled();
     engine.log(ok ? 'WinFsp installed: the drive has no file size limit.' : `WinFsp was not installed (code ${code}). The drive will work in limited mode.`);
     instalandoWinfsp = null;
+    engine._wf = null;
     engine._emit();
     return ok;
   });
@@ -182,6 +191,7 @@ async function doMount(letter) {
   }
   try { return await engine.mount(letter); }
   catch (e) { engine.log('Mount error:', e.message); throw e; }
+  finally { engine._wf = null; } // WinFsp may have just been installed
 }
 
 async function quitApp() {

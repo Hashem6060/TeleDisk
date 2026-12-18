@@ -8,7 +8,11 @@ const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
 const { aplicarCTR, novoCifrador } = require('./cifra');
 const zlib = require('zlib');
-const gzip = require('util').promisify(zlib.gzip); // async: the main process also serves the drive, do not block it
+const { promisify } = require('util');
+const gzip = promisify(zlib.gzip); // async: the main process also serves the drive, do not block it
+const gunzip = promisify(zlib.gunzip);
+const INDEX_MAX = 512 * 1024 * 1024; // an index backup never expands beyond this (guards against a corrupt or hostile file)
+const APP_VERSION = require('../package.json').version;
 const { retry } = require('./retry');
 const { LruCache } = require('./lru');
 
@@ -56,7 +60,7 @@ class TelegramStorage {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: 'TeleDisk',
-      appVersion: '0.10.0',
+      appVersion: APP_VERSION,
       systemVersion: 'Windows',
     });
     this.client.setLogLevel('error');
@@ -67,7 +71,7 @@ class TelegramStorage {
     this._filaPrev = [];
     this._naFila = new Set();
     this._trabalhando = 0;
-    this._regioes = new Map(); // key -> Set(offsets) of .exe icons
+    this._regioes = new LruCache(5000); // key -> Set(offsets) of .exe icons (bounded: it used to grow forever)
     this.chave = null; // master key for encryption (Settings), when turned on/unlocked
   }
 
@@ -631,15 +635,21 @@ class TelegramStorage {
     if (!best) return null;
     if (conhecido && best.id === conhecido) return { msgId: best.id, igual: true };
     const buf = await this.client.downloadMedia(best, {});
-    return { msgId: best.id, data: parseIndexBackup(Buffer.from(buf)) };
+    return { msgId: best.id, data: await lerIndexBackup(Buffer.from(buf)) };
   }
 
   async disconnect() { try { await this.client.disconnect(); } catch {} }
 }
 
 /** Index backups are gzip (magic 1f 8b); older ones are plain JSON. */
+const ehGzip = (buf) => buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 function parseIndexBackup(buf) {
-  const raw = buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b ? zlib.gunzipSync(buf) : buf;
+  const raw = ehGzip(buf) ? zlib.gunzipSync(buf, { maxOutputLength: INDEX_MAX }) : buf;
+  return JSON.parse(raw.toString('utf8'));
+}
+/** Same as parseIndexBackup, but decompresses off the main thread (a large index used to freeze the drive for a moment). */
+async function lerIndexBackup(buf) {
+  const raw = ehGzip(buf) ? await gunzip(buf, { maxOutputLength: INDEX_MAX }) : buf;
   return JSON.parse(raw.toString('utf8'));
 }
 
@@ -685,4 +695,4 @@ function infoMidia(msg) {
   return { name, size: Number(doc.size), mime };
 }
 
-module.exports = { regiaoIconesPE, infoMidia, parseIndexBackup, TelegramStorage, CHANNEL_TITLE, INDEX_FILE_NAME };
+module.exports = { regiaoIconesPE, infoMidia, parseIndexBackup, lerIndexBackup, TelegramStorage, CHANNEL_TITLE, INDEX_FILE_NAME };

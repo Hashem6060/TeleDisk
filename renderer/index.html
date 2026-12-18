@@ -19,6 +19,7 @@
     <button class="nav" data-tela="opcoes">Settings</button>
     <button class="nav" data-tela="registro">Log</button>
   </nav>
+  <div class="status off" id="statusPill" aria-live="polite"><i></i><span>Starting...</span></div>
   <div class="usuario" id="usuario"></div>
   <footer>
     <a href="#" id="lnkRepo">github.com/Hashem6060/TeleDisk</a>
@@ -183,7 +184,7 @@
     </div>
     <div class="cartao">
       <h2>File encryption (optional)</h2>
-      <p class="dica">Off by default. When on, every file you upload is <b>encrypted on your computer</b> (AES-256) before it goes to Telegram. Telegram only stores a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram, nor anyone who gets into your account. It only opens through TeleDisk, with your account and your encryption password.</p>
+      <p class="dica">Off by default. When on, every file you upload is <b>encrypted on your computer</b> (AES-256) before it goes to Telegram. Telegram only stores a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram, nor anyone who gets into your account. It only opens through TeleDisk, with your account and your encryption password. File and folder <b>names</b> are not encrypted: they stay visible in the drive's index in your channel.</p>
       <div class="aviso">If you forget this password, the encrypted files cannot be recovered by anyone. They also won't open in the Telegram phone app, only in TeleDisk. Files already in the drive don't change: this applies to future uploads.</div>
       <p class="dica" id="cifraStatus"></p>
       <div id="cifraNova" class="oculto">
@@ -226,7 +227,7 @@
     <pre id="log" class="log"></pre>
   </section>
 
-  <div id="toast" class="toast oculto"></div>
+  <div id="toast" class="toast oculto" aria-live="polite"></div>
 </main>
 <script type="module" src="app.js"></script>
 </body>

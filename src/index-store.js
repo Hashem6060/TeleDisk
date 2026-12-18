@@ -18,6 +18,8 @@ const keyOf = (p) => norm(p).toLowerCase(); // Windows: names are case-insensiti
 const parentOf = (p) => { const n = norm(p); const i = n.lastIndexOf('/'); return i <= 0 ? '/' : n.slice(0, i); };
 const baseOf = (p) => { const n = norm(p); return n.slice(n.lastIndexOf('/') + 1); };
 /** Identifies the message of a part: "tdc:12" (main channel), "c123:45" (channel), "self:9" (Saved Messages)... */
+/** True if 'a' is the same path as 'b' or inside it (case-insensitive). */
+const dentroDe = (a, b) => { const ka = keyOf(a), kb = keyOf(b); return ka === kb || kb === '/' || ka.startsWith(kb + '/'); };
 const tagParte = (pt) => (pt.chat ? (pt.chat.type === 'self' ? 'self' : (pt.chat.type === 'channel' ? 'c' : pt.chat.type === 'chat' ? 'g' : 'u') + pt.chat.id) + ':' + pt.msgId : 'tdc:' + pt.msgId);
 
 class IndexStore {
@@ -26,12 +28,15 @@ class IndexStore {
     this.nodes = new Map();   // key -> node
     this.children = new Map(); // folder key -> Set(child key)
     this.rev = 0;
+    this.versao = 0; // bumped on every change to the tree (memo key for stats and per-folder counts)
+    this._stats = null;
     this.onChange = null;
     this._saveTimer = null;
     this._reset();
   }
 
   _reset() {
+    this._mudou();
     this.nodes.clear(); this.children.clear();
     this.meta = {};
     const now = Date.now();
@@ -62,7 +67,10 @@ class IndexStore {
     return { app: 'teledisk', version: 1, rev: this.rev, savedAt: Date.now(), nodes: [...this.nodes.values()], meta: this.meta };
   }
 
+  _mudou() { this.versao++; this._stats = null; }
+
   _insert(node) {
+    this._mudou();
     const k = keyOf(node.path);
     const pk = keyOf(parentOf(node.path));
     if (!this.nodes.has(pk)) this.mkdirp(parentOf(node.path), true);
@@ -72,6 +80,7 @@ class IndexStore {
   }
 
   changed() {
+    this._mudou();
     this.rev++;
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => this.saveNow(), 500);
@@ -164,6 +173,8 @@ class IndexStore {
     if ((keyOf(dst) + '/').startsWith(keyOf(from) + '/') && keyOf(dst) !== keyOf(from)) {
       throw Object.assign(new Error('Cannot move into itself'), { code: 'EINVAL' });
     }
+    // overwriting a folder that contains the source would delete the source itself
+    if (keyOf(dst) !== keyOf(from) && dentroDe(from, dst)) throw Object.assign(new Error('Cannot overwrite a folder with something inside it'), { code: 'EINVAL' });
     const parent = this.get(parentOf(dst));
     if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Destination folder does not exist'), { code: 'ENOENT' });
     let removed = [];
@@ -198,6 +209,8 @@ class IndexStore {
     const src = this.get(from);
     if (!src) throw Object.assign(new Error('Source does not exist'), { code: 'ENOENT' });
     const dst = norm(to);
+    // copying onto itself, into itself or over a folder that contains it would delete or loop over the source
+    if (dentroDe(dst, from) || dentroDe(from, dst)) throw Object.assign(new Error('Cannot copy a file or folder onto or into itself'), { code: 'EINVAL' });
     let removed = [];
     if (this.get(dst)) {
       if (!overwrite) throw Object.assign(new Error('Destination exists'), { code: 'EEXIST' });
@@ -227,12 +240,15 @@ class IndexStore {
     return s;
   }
 
+  /** Totals of the drive. Cached until the tree changes (the UI asks for them several times a second). */
   stats() {
+    if (this._stats) return { ...this._stats };
     let files = 0, dirs = 0, bytes = 0;
     for (const n of this.nodes.values()) {
       if (n.type === 'file') { files++; bytes += n.size || 0; } else dirs++;
     }
-    return { files, dirs: dirs - 1, bytes };
+    this._stats = { files, dirs: dirs - 1, bytes };
+    return { ...this._stats };
   }
 }
 
