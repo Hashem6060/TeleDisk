@@ -1,0 +1,139 @@
+'use strict';
+// Retry logic, LRU cache, upload recovery and the compressed index backup.
+const assert = require('assert');
+const zlib = require('zlib');
+const { Api } = require('telegram');
+const { retry, isRetryable } = require('../src/retry');
+const { LruCache } = require('../src/lru');
+const { TelegramStorage, parseIndexBackup, INDEX_FILE_NAME } = require('../src/telegram');
+const { Engine } = require('../src/engine');
+const os = require('os');
+const path = require('path');
+const fs = require('fs');
+
+const MB = 1024 * 1024;
+const noSleep = () => Promise.resolve();
+const rpcError = (msg) => Object.assign(new Error(msg), { errorMessage: msg });
+const flood = (s) => Object.assign(new Error('FLOOD_WAIT'), { seconds: s, errorMessage: 'FLOOD_WAIT' });
+
+(async () => {
+  // ---------- retry ----------
+  assert.ok(isRetryable(new Error('socket closed')));
+  assert.ok(isRetryable(flood(5)));
+  assert.ok(isRetryable(rpcError('TIMEOUT')));
+  assert.ok(!isRetryable(rpcError('CHAT_WRITE_FORBIDDEN')));
+  assert.ok(!isRetryable(Object.assign(new Error('x'), { code: 'EACCES' })));
+
+  let n = 0;
+  assert.strictEqual(await retry(async () => { if (++n < 3) throw new Error('net'); return 'ok'; }, { sleep: noSleep }), 'ok');
+  assert.strictEqual(n, 3, 'retried twice then succeeded');
+
+  n = 0;
+  await assert.rejects(retry(async () => { n++; throw new Error('always'); }, { tries: 4, sleep: noSleep }), /always/);
+  assert.strictEqual(n, 4, 'gives up after `tries` attempts');
+
+  n = 0;
+  await assert.rejects(retry(async () => { n++; throw rpcError('CHAT_WRITE_FORBIDDEN'); }, { sleep: noSleep }), /CHAT_WRITE_FORBIDDEN/);
+  assert.strictEqual(n, 1, 'permanent errors are not retried');
+
+  const waits = [];
+  n = 0;
+  await retry(async () => { if (++n < 3) throw flood(200); }, { sleep: async (ms) => { waits.push(ms); } });
+  assert.deepStrictEqual(waits, [60000, 60000], 'FLOOD_WAIT is honoured but capped at 60 s');
+
+  n = 0;
+  await assert.rejects(retry(async () => { n++; throw flood(1); }, { maxFloods: 3, sleep: noSleep }));
+  assert.strictEqual(n, 4, 'a flood-wait loop is bounded too');
+
+  n = 0;
+  await assert.rejects(retry(async () => { n++; }, { check: () => { throw new Error('cancelled'); } }), /cancelled/);
+  assert.strictEqual(n, 0, 'check() runs before the first attempt');
+  console.log('OK: retry (transient, permanent, flood, cancel)');
+
+  // ---------- LRU ----------
+  const c = new LruCache(3);
+  c.set('a', 1); c.set('b', 2); c.set('c', 3);
+  assert.strictEqual(c.get('a'), 1); // a becomes the freshest
+  c.set('d', 4);                     // evicts b (the oldest untouched)
+  assert.ok(!c.has('b') && c.has('a') && c.has('c') && c.has('d'));
+  assert.strictEqual(c.size, 3);
+  c.set('a', 10);
+  assert.strictEqual(c.get('a'), 10);
+  assert.strictEqual(c.get('zzz'), undefined);
+  assert.ok(c.delete('c') && !c.has('c'));
+  for (let i = 0; i < 10000; i++) c.set('k' + i, i);
+  assert.ok(c.size <= 3, 'never exceeds its cap');
+  console.log('OK: LRU cache is bounded');
+
+  // ---------- upload: final sendFile is retried, pieces are not re-sent ----------
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '' });
+  const sent = [];
+  tg.client.getSender = async () => ({ async send(req) { sent.push(req.filePart); return true; } });
+  let calls = 0;
+  tg.client.sendFile = async () => { if (++calls < 3) throw new Error('Connection closed'); return { id: 77 }; };
+  tg.peer = {};
+  // speed up the backoff inside novoEnvio
+  const realSetTimeout = global.setTimeout;
+  global.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, Math.min(ms, 5), ...a);
+  const up = tg.novoEnvio({ nome: 'x.bin', tamanho: 600 * 1024 });
+  await up.escrever(Buffer.alloc(600 * 1024, 7));
+  const r = await up.concluir('cap');
+  global.setTimeout = realSetTimeout;
+  assert.strictEqual(r.msgId, 77);
+  assert.strictEqual(calls, 3, 'sendFile was retried after 2 failures');
+  assert.deepStrictEqual(sent, [0, 1], 'data pieces were uploaded exactly once');
+  assert.strictEqual(tg._msgCache.get('tdc:77').msg.id, 77);
+  console.log('OK: a failing final send is retried without re-uploading the data');
+
+  // ---------- index backup is gzip, old plain backups still load ----------
+  const index = { app: 'teledisk', rev: 5, tree: { a: 1, nome: 'ção' } };
+  let upBuf = null;
+  tg.client.sendFile = async (peer, o) => { upBuf = o.file; return { id: 5 }; };
+  const chunks = [];
+  tg.client.getSender = async () => ({ async send(req) { chunks[req.filePart] = Buffer.from(req.bytes); return true; } });
+  tg.client.invoke = async () => true;
+  const id = await tg.backupIndex(index);
+  assert.strictEqual(id, 5);
+  assert.ok(upBuf instanceof Api.InputFile, 'small backup uses the simple upload');
+  const stored = Buffer.concat(chunks);
+  assert.ok(stored[0] === 0x1f && stored[1] === 0x8b, 'stored as gzip');
+  assert.deepStrictEqual(parseIndexBackup(stored), index);
+  assert.deepStrictEqual(parseIndexBackup(Buffer.from(JSON.stringify(index))), index, 'legacy plain JSON still parses');
+  const big = { rev: 1, files: Array.from({ length: 5000 }, (_, i) => ({ name: 'file' + i, size: i, parts: [{ msgId: i }] })) };
+  assert.ok(zlib.gzipSync(Buffer.from(JSON.stringify(big))).length < JSON.stringify(big).length / 4, 'gzip shrinks a large index a lot');
+  assert.ok(INDEX_FILE_NAME.endsWith('.gz'));
+  console.log('OK: compressed index backup (and legacy plain JSON still readable)');
+
+  // ---------- a change made while the backup uploads must still be backed up ----------
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdres-'));
+  const eng = new Engine({ dataDir: tmp, rclonePath: 'x', config: {}, saveConfig: () => {} });
+  const backed = [];
+  eng.tg = {
+    peer: {},
+    findLatestIndex: async () => null,
+    deleteMessages: async () => {},
+    backupIndex: async (json) => { backed.push(json.rev); eng.index.mkdir('/made-during-upload'); return 100 + backed.length; },
+  };
+  eng.index.mkdir('/first');
+  await eng.backupNow();
+  assert.strictEqual(backed.length, 1);
+  assert.ok(eng._backupTimer, 'a new backup is still scheduled for the change made mid-upload');
+  clearTimeout(eng._backupTimer); eng._backupTimer = null;
+  eng.tg.backupIndex = async (json) => { backed.push(json.rev); return 200; };
+  eng.index.mkdir('/third');
+  await eng.backupNow();
+  assert.strictEqual(eng._backupTimer, null, 'with no concurrent change the timer is cleared');
+  clearTimeout(eng.index._saveTimer); eng.index.saveNow();
+  console.log('OK: changes made during an index backup are not lost');
+
+  // ---------- preview cache: concurrent writers of the same chunk are counted once ----------
+  const { Previas } = require('../src/previas');
+  const pv = new Previas(path.join(tmp, 'prev'), 10 * MB);
+  const blob = Buffer.alloc(300 * 1024, 1);
+  await Promise.all(Array.from({ length: 25 }, () => pv.gravar('tdc:1', 0, blob)));
+  assert.strictEqual(pv.total, blob.length, 'size accounted once');
+  assert.strictEqual(pv.itens.size, 1);
+  assert.ok((await pv.ler('tdc:1', 0)).equals(blob));
+  assert.deepStrictEqual(fs.readdirSync(pv.dir).filter((f) => f.endsWith('.tmp')), [], 'no temp files left behind');
+  console.log('OK: preview cache accounting under concurrency');
+})().catch((e) => { console.error('FAILED:', e); process.exit(1); });

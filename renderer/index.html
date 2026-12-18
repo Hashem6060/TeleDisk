@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeleDisk</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="lateral">
+  <div class="marca">
+    <img src="../assets/icon.png" alt="">
+    <div><b>TeleDisk</b><small>Telegram as a drive</small></div>
+  </div>
+  <nav>
+    <button class="nav ativo" data-tela="unidade">Drive</button>
+    <button class="nav" data-tela="sync">Sync</button>
+    <button class="nav" data-tela="opcoes">Settings</button>
+    <button class="nav" data-tela="registro">Log</button>
+  </nav>
+  <div class="usuario" id="usuario"></div>
+  <footer>
+    <a href="#" id="lnkRepo">github.com/Hashem6060/TeleDisk</a>
+  </footer>
+</aside>
+
+<main>
+  <!-- Login: QR code or phone -->
+  <section id="telaLogin" class="tela oculto">
+    <h1>Sign in to <span class="neon">Telegram</span></h1>
+    <p class="sub">After you sign in everything is automatic: the private channel <b>TeleDisk</b> is created in your account and the drive is mounted.</p>
+    <div class="aviso beta">⚠️ <b>Beta version.</b> TeleDisk is still being tested: only use files you have a copy of somewhere else. Do not put your only personal or important files here for now.</div>
+    <p class="erro-inline oculto" id="semChave">The Telegram API key is missing. Get your own at my.telegram.org, then run: <b>node build/set-api-key.js &lt;api_id&gt; &lt;api_hash&gt;</b></p>
+    <div class="cartao oculto" id="passoReconectando">
+      <h2>Signing in to your account...</h2>
+      <p class="dica" id="dicaReconectando">Using the saved login. You don't need to scan again.</p>
+      <div class="barra"><i class="anda"></i></div>
+      <div class="acoes"><button class="sec" id="btOutraConta">Sign in with another account</button></div>
+    </div>
+    <div class="abas" id="abas">
+      <button class="aba ativo" data-aba="qr">QR code</button>
+      <button class="aba" data-aba="tel">Phone</button>
+    </div>
+    <div class="cartao qrcartao" id="passoQr">
+      <div class="qrbox"><img id="qrImg" alt="Login QR code"><div id="qrCarregando" class="qrcarr">Generating QR code…</div></div>
+      <ol class="passos">
+        <li>Open <b>Telegram</b> on your phone.</li>
+        <li>Go to <b>Settings → Devices → Link Desktop Device</b>.</li>
+        <li>Point the camera at this QR code.</li>
+      </ol>
+    </div>
+    <div class="cartao oculto" id="passoTel">
+      <h2>Your number</h2>
+      <label>Your Telegram phone number (with country code)<input id="tel" placeholder="+1 555 000 0000" inputmode="tel" autocomplete="off"></label>
+      <p class="dica" id="telPrevia"></p>
+      <div class="acoes"><button class="prim" id="btCodigo">Send code</button></div>
+    </div>
+    <div class="cartao oculto" id="passoCod">
+      <h2>Code</h2>
+      <p class="dica" id="dicaCod">Enter the code that arrived in the Telegram app.</p>
+      <label>Code<input id="cod" inputmode="numeric" maxlength="8" placeholder="12345"></label>
+      <div class="acoes"><button class="prim" id="btEntrar">Sign in</button><button class="sec" id="btVoltarTel">Back</button></div>
+    </div>
+    <div class="cartao oculto" id="passoSenha">
+      <h2>Two-step verification</h2>
+      <p class="dica">Your account has a two-step verification password. Enter it to finish.</p>
+      <label>Telegram cloud password<input id="senha" type="password" autocomplete="off"></label>
+      <div class="acoes"><button class="prim" id="btSenha">Confirm</button></div>
+    </div>
+  </section>
+
+  <!-- Dashboard -->
+  <section id="telaUnidade" class="tela oculto">
+    <div class="aviso beta">⚠️ <b>Beta version.</b> TeleDisk is still being tested: only use files you have a copy of somewhere else. Do not put your only personal or important files here for now.</div>
+    <div class="disco" id="disco">
+      <div class="disco-icone"><img src="../assets/icon.png" alt=""></div>
+      <div class="disco-info">
+        <h1 id="discoTitulo">TeleDisk</h1>
+        <p id="discoSub" class="sub">Unmounted</p>
+        <div class="barra"><i class="vazia"></i></div>
+        <small id="discoUso">∞ free</small>
+      </div>
+      <div class="disco-acoes">
+        <label class="letra">Letter<select id="letra"></select></label>
+        <button class="prim" id="btMontar">Mount drive</button>
+        <button class="sec oculto" id="btAbrir">Open in Explorer</button>
+        <button class="sec oculto" id="btDesmontar">Unmount</button>
+      </div>
+    </div>
+
+    <div class="grade">
+      <div class="numero"><b id="nArq">0</b><span>files</span></div>
+      <div class="numero"><b id="nPastas">0</b><span>folders</span></div>
+      <div class="numero"><b id="nUso">0 B</b><span>on Telegram</span></div>
+      <div class="numero"><b id="nModo">—</b><span>mode</span></div>
+    </div>
+
+    <div class="cartao">
+      <h2>Transfers</h2>
+      <div id="atividade" class="atividade"><p class="vazio">No transfers right now.</p></div>
+    </div>
+    <div class="aviso oculto" id="avisoWinfsp">
+      <span>The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It comes bundled with TeleDisk, just install it (Windows will ask for permission).</span>
+      <button class="prim" id="btWinfsp">Install WinFsp</button>
+    </div>
+  </section>
+
+  <section id="telaSync" class="tela oculto">
+    <h1>Sync</h1>
+    <p class="sub">Brings the files you already have on Telegram into the drive, organized in folders. Nothing is re-uploaded and no extra space is used.</p>
+    <div class="cartao">
+      <h2>How it looks in the drive</h2>
+      <p class="dica caminho">TeleDisk\Telegram\<b>Chat name</b>\Photos · Videos · Music · Documents · Programs · Archives · Other</p>
+      <p class="dica">Deleting a file from that folder only removes it from the drive: the original message stays on Telegram. Stickers, GIFs, voice messages and round videos are left out.</p>
+      <div class="sync-status" id="syncStatus">Not synced yet.</div>
+      <div class="barra oculto" id="syncBarra"><i class="anda"></i></div>
+      <div class="acoes">
+        <button class="prim" id="btSincronizar">Sync now</button>
+      </div>
+      <h2>Schedule</h2>
+      <label class="chave"><input type="checkbox" id="optSyncAuto"> Sync automatically</label>
+      <div class="linha" id="agenda">
+        <label>When<select id="syncModo"><option value="intervalo">Every interval</option><option value="horario">Every day at a set time</option></select></label>
+        <label id="lblIntervalo">Interval<select id="syncIntervalo">
+          <option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option>
+          <option value="120">2 hours</option><option value="360">6 hours</option><option value="720">12 hours</option><option value="1440">Once a day</option>
+        </select></label>
+        <label id="lblHorario" class="oculto">Time<input type="time" id="syncHorario" value="03:00"></label>
+      </div>
+      <div class="acoes"><button class="sec" id="btSalvarAgenda">Save schedule</button></div>
+      <p class="dica" id="syncProxima"></p>
+    </div>
+    <div class="cartao">
+      <h2>Folders = private channels</h2>
+      <p class="dica">Every folder you create in the drive (outside the Telegram folder) becomes a <b>private channel</b> with the same name, and its files are stored there. Every private channel you create on Telegram, even from your phone, becomes a folder here. What you upload to the channel shows up in the folder, and what you delete in the channel disappears from the folder. Renaming the folder renames the channel.</p>
+      <p class="dica">Deleting a whole folder only removes it from the drive: the channel stays on Telegram with everything in it, and you can bring it back here.</p>
+      <div class="convs" id="listaPastas"><p class="vazio">No folders yet. Create a folder in the drive or a private channel on Telegram.</p></div>
+    </div>
+    <div class="cartao">
+      <h2>Chats to sync</h2>
+      <p class="dica">Check where to bring files from (they go into the Telegram folder). Your private channels don't appear here because they already became folders.</p>
+      <div class="linha">
+        <input id="filtroConv" placeholder="Search chats..." spellcheck="false">
+        <button class="sec" id="btMarcarMeus">Mine only</button>
+        <button class="sec" id="btDesmarcar">Uncheck all</button>
+      </div>
+      <div class="convs" id="listaConv"><p class="vazio">Open this tab while connected to load your chats.</p></div>
+      <div class="acoes"><button class="sec" id="btSalvarConv">Save selection</button></div>
+    </div>
+    <div class="cartao">
+      <h2>Other computers</h2>
+      <p class="dica">Install TeleDisk on the other computer and sign in with the <b>same account</b>. The drive looks the same, with the same folders and files. What you change on one computer shows up on the other in about 1 minute.</p>
+      <div class="acoes"><button class="sec" id="btBuscar">Check for changes now</button></div>
+    </div>
+  </section>
+
+  <section id="telaOpcoes" class="tela oculto">
+    <h1>Settings</h1>
+    <div class="cartao">
+      <label class="chave"><input type="checkbox" id="optAutoMount"> Mount the drive automatically on startup</label>
+      <label class="chave"><input type="checkbox" id="optAutoStart"> Start with Windows (minimized to the tray)</label>
+      <h2>How copying to Telegram works</h2>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload (recommended)</b><br><small>The file goes straight to Telegram while you copy. Nothing is stored on the C: drive. The Windows copy dialog moves at the real upload speed, so it can take longer.</small></span></label>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes quickly and the upload continues in the background. It also lets you edit files directly on the drive (Word, Excel). Uses space in the cache folder.</small></span></label>
+      <label id="lblCache" class="oculto">Maximum upload cache size (GB)<input id="optCache" type="number" min="1" max="500"></label>
+      <h2>Loading cache (icons and thumbnails)</h2>
+      <p class="dica">Keeps only the beginning of each file (what Windows uses for thumbnails and properties) so folders open quickly. Choose how much space it may use.</p>
+      <label>Maximum size<select id="optPrevias">
+        <option value="0">Off (stores nothing)</option><option value="256">256 MB</option><option value="512">512 MB</option><option value="1024">1 GB</option>
+        <option value="2048">2 GB</option><option value="5120">5 GB</option><option value="10240">10 GB</option>
+      </select></label>
+      <p class="dica" id="infoPrevias"></p>
+      <h2>Cache folder</h2>
+      <p class="dica">To avoid using the C: drive, put the cache on another drive (e.g. D:).</p>
+      <p class="dica caminho" id="infoPastaCache"></p>
+      <div class="acoes"><button class="sec" id="btPastaCache">Choose another folder...</button><button class="sec" id="btPastaPadrao">Use the default folder</button></div>
+      <h2>Icons and thumbnails</h2>
+      <label class="chave"><input type="checkbox" id="optMiniaturas"> Preload icons and thumbnails for the whole drive in the background</label>
+      <p class="dica">Gradually prepares program icons and thumbnails of photos, videos, PDFs, books and documents without getting in the way. Windows keeps them, so folders open with icons ready, even after a restart. The folder you open goes first.</p>
+      <p class="dica" id="infoMiniaturas"></p>
+      <div class="acoes"><button class="prim" id="btSalvarOpc">Save</button><button class="sec" id="btLimparPrevias">Clear loading cache</button></div>
+    </div>
+    <div class="cartao">
+      <h2>File encryption (optional)</h2>
+      <p class="dica">Off by default. When on, every file you upload is <b>encrypted on your computer</b> (AES-256) before it goes to Telegram. Telegram only stores a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram, nor anyone who gets into your account. It only opens through TeleDisk, with your account and your encryption password.</p>
+      <div class="aviso">If you forget this password, the encrypted files cannot be recovered by anyone. They also won't open in the Telegram phone app, only in TeleDisk. Files already in the drive don't change: this applies to future uploads.</div>
+      <p class="dica" id="cifraStatus"></p>
+      <div id="cifraNova" class="oculto">
+        <div class="linha">
+          <label>Create a password (minimum 6 characters)<input type="password" id="cifraSenha1" autocomplete="new-password"></label>
+          <label>Repeat the password<input type="password" id="cifraSenha2" autocomplete="new-password"></label>
+        </div>
+        <div class="acoes"><button class="prim" id="btCifraLigar">Turn on encryption</button></div>
+      </div>
+      <div id="cifraDesbloq" class="oculto">
+        <div class="linha"><label>Encryption password<input type="password" id="cifraSenhaDesbloq" autocomplete="off"></label></div>
+        <div class="acoes"><button class="prim" id="btCifraDesbloq">Unlock on this computer</button></div>
+      </div>
+      <div id="cifraAtiva" class="oculto">
+        <label class="chave"><input type="checkbox" id="optCifrar"> Encrypt the next files uploaded</label>
+        <details>
+          <summary>Change password</summary>
+          <div class="linha">
+            <label>Current password<input type="password" id="cifraAtual" autocomplete="off"></label>
+            <label>New password<input type="password" id="cifraNova1" autocomplete="new-password"></label>
+            <label>Repeat the new one<input type="password" id="cifraNova2" autocomplete="new-password"></label>
+          </div>
+          <div class="acoes"><button class="sec" id="btCifraTrocar">Change password</button></div>
+        </details>
+      </div>
+    </div>
+    <div class="cartao">
+      <h2>Account and data</h2>
+      <p class="dica">Your files are stored in the private channel <b id="nomeCanal">TeleDisk</b>. The index (names and folders) is also saved in the channel, pinned.</p>
+      <div class="acoes">
+        <button class="sec" id="btBackup">Save index to Telegram now</button>
+        <button class="sec" id="btDados">Open data folder</button>
+        <button class="perigo" id="btSair">Sign out</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="telaRegistro" class="tela oculto">
+    <h1>Log</h1>
+    <pre id="log" class="log"></pre>
+  </section>
+
+  <div id="toast" class="toast oculto"></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

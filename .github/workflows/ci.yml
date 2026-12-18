@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # --ignore-scripts: no need to download the Electron binary for lint and unit tests
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      # The Electron icon test and the real WinFsp/rclone drive test (npm test) need a desktop
+      # session with WinFsp installed, so only the protocol-level unit tests run here.
+      - run: npm run test:unit
