@@ -64,7 +64,11 @@ Get the newest version from the [Releases page](https://github.com/Hashem6060/Te
 On the first start TeleDisk asks for your own free Telegram API key: see [The Telegram API key](#the-telegram-api-key).
 The programs have no paid code-signing certificate: on Windows click **More info › Run anyway**; on macOS right-click the app › **Open** the first time.
 
-**Updates:** this version does not update itself yet. Watch the Releases page (or the repository) for new versions.
+**Updates:** on Windows, both the installed and the portable version **update themselves**: TeleDisk checks GitHub
+shortly after it starts and every 6 hours, downloads the new version in the background (checking its SHA-256), and installs it
+when you quit TeleDisk, or right away with **Restart and update**. Settings › Updates shows the state and has a **Check for updates**
+button. On Linux and macOS it tells you when a new version exists, with a link to download it.
+
 **Coming from the Electron version 0.11.x?** It will not update itself to this one: install this version, sign in again, and it
 finds the same TeleDisk channel with your files. Then uninstall the old one (your files stay on Telegram).
 
@@ -93,7 +97,7 @@ Premium). TeleDisk splits larger files into parts automatically, so for you it i
 - **Log file** (`app.log` in the data folder) for diagnostics.
 
 Not in this version yet (they are in the JavaScript edition): chat import ("Sync" from Saved Messages, groups and channels),
-new folders becoming private channels (existing ones still show and open), thumbnail preloading, the loading cache and self-update.
+new folders becoming private channels (existing ones still show and open), thumbnail preloading and the loading cache.
 
 ## Rust version vs JavaScript edition
 
@@ -103,7 +107,8 @@ new folders becoming private channels (existing ones still show and open), thumb
 | Program size | ~250 MB | ~8 MB |
 | Memory in the tray | ~450 MB (measured once) | ~30 MB |
 | Memory with the window open | (same) | ~340 MB (mostly the system's WebView) |
-| Self-update, chat sync, folders = channels, thumbnails | yes | not yet |
+| Self-update | Windows | Windows (installed and portable); Linux/macOS: notice + link |
+| Chat sync, folders = channels, thumbnails | yes | not yet |
 
 Both read and write the same formats (index, pinned backup, 3-way merge, encryption), checked by tests in
 `core/tests/js_compat.rs` against output of the JavaScript code. Their data folders are separate, so both can be installed side by side
@@ -206,6 +211,8 @@ cd app && npx @tauri-apps/cli@2 build          # installers (nsis / deb / AppIma
 | `core/src/cifra.rs` | optional file encryption (password-protected key vault, AES-256) |
 | `core/tests/` | tests (`cargo test -p teledisk-core`) |
 | `app/` (`teledisk`) | the Tauri app: window, tray, autostart; `app/ui/` is the interface (HTML, CSS, JS) |
+| `app/src/atualizador.rs` | automatic updates from GitHub Releases |
+| `app/windows/hooks.nsh` | installer step that installs WinFsp if it is missing |
 | `assets/` | the icon |
 
 ## Security and privacy

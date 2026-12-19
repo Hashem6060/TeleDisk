@@ -11,12 +11,14 @@ This is the **Rust version** (about 8 MB instead of ~250 MB, ~30 MB of memory in
 | System | File |
 |---|---|
 | Windows 10/11 (64-bit) | **TeleDisk-Installer.exe** (installs WinFsp too), or **TeleDisk-Windows-Portable.zip** (no install; data stays in `TeleDisk-data`) |
-| Linux (64-bit) | **TeleDisk-Linux.deb** (Debian/Ubuntu; needs `fuse3` and `rclone`) or **TeleDisk-Linux.AppImage** (install `fuse3` and `rclone` yourself) |
+| Linux (64-bit) | **TeleDisk-Linux.deb** (Debian/Ubuntu; installs `fuse3` and `rclone`) or **TeleDisk-Linux.AppImage** (install `fuse3` and `rclone` yourself) |
 | macOS | **TeleDisk-macOS.dmg** (install [rclone](https://rclone.org/downloads/) yourself) |
 
 **First start:** TeleDisk asks for your own free Telegram API key (api_id and api_hash). Get it in about 2 minutes at [my.telegram.org](https://my.telegram.org) › API development tools; the app shows the steps. It stays only on your computer.
 
-**Coming from the Electron version (0.11.x)?** It does not update itself to this version: install this one, sign in again, and it finds the same TeleDisk channel and your files. Uninstall the old one afterwards (your files stay on Telegram). This version does not update itself yet either: watch the Releases page.
+**Updates:** on Windows the installed and the portable version update themselves from now on (in the background; the update installs when you quit TeleDisk or click **Restart and update**). On Linux and macOS TeleDisk tells you when there is a new version.
+
+**Coming from the Electron version (0.11.x, "JavaScript edition")?** It does not update itself to this version: install this one, sign in again, and it finds the same TeleDisk channel and your files. Uninstall the old one afterwards (your files stay on Telegram).
 
 Not yet in this version: chat import ("Sync"), new folders becoming private channels, thumbnail preloading.
 

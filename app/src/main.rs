@@ -3,15 +3,19 @@
 //! onto one command, `chamar` (call), handled here.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod atualizador;
+
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_opener::OpenerExt as _;
+use atualizador::Atualizador;
 use teledisk_core::engine::{traduz, Engine};
 
 const REPO_URL: &str = "https://github.com/Hashem6060/TeleDisk";
@@ -20,6 +24,17 @@ struct App {
     engine: Arc<Engine>,
     portable: bool,
     saindo: Mutex<bool>,
+    atual: Arc<Atualizador>,
+    /// "Restart and update": open TeleDisk again after the update is installed
+    reiniciar: AtomicBool,
+}
+
+/// The engine state plus the update state (in a development build there are no updates: null).
+fn com_atualizacao(mut s: Value, atual: &Atualizador) -> Value {
+    if !cfg!(debug_assertions) {
+        s["atualizacao"] = atual.json();
+    }
+    s
 }
 
 fn arg_str(args: &[Value], i: usize) -> String {
@@ -30,7 +45,7 @@ async fn despachar(app: &AppHandle, a: &App, nome: &str, args: &[Value]) -> anyh
     let e = &a.engine;
     let nada = Ok(Value::Null);
     match nome {
-        "estado" => Ok(e.state()),
+        "estado" => Ok(com_atualizacao(e.state(), &a.atual)),
         "enviarCodigo" => e.enviar_codigo(&arg_str(args, 0)).await,
         "entrar" => e.entrar(&arg_str(args, 0)).await,
         "senha" => e.senha(&arg_str(args, 0)).await,
@@ -105,7 +120,20 @@ async fn despachar(app: &AppHandle, a: &App, nome: &str, args: &[Value]) -> anyh
             app.opener().open_url("https://my.telegram.org/apps", None::<&str>)?;
             nada
         }
-        "atualizacaoVerificar" | "atualizacaoInstalar" | "limparPrevias" => nada,
+        "atualizacaoVerificar" => {
+            let at = Arc::clone(&a.atual);
+            tauri::async_runtime::spawn(async move { at.verificar().await });
+            nada
+        }
+        "atualizacaoInstalar" => {
+            if !a.atual.tem_pronta() {
+                anyhow::bail!("There is no downloaded update to install.");
+            }
+            a.reiniciar.store(true, Ordering::SeqCst);
+            sair_app(app);
+            nada
+        }
+        "limparPrevias" => nada,
         "atualizacaoAbrir" => {
             app.opener().open_url(format!("{REPO_URL}/releases/latest"), None::<&str>)?;
             nada
@@ -190,9 +218,12 @@ fn sair_app(app: &AppHandle) {
         }
         *s = true;
     }
-    let (e, app2) = (Arc::clone(&a.engine), app.clone());
+    let (e, app2, at) = (Arc::clone(&a.engine), app.clone(), Arc::clone(&a.atual));
+    let reiniciar = a.reiniciar.load(Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(60), e.shutdown()).await;
+        // a downloaded update installs now (after this process exits)
+        at.aplicar(reiniciar);
         app2.exit(0);
     });
 }
@@ -240,10 +271,15 @@ fn main() {
             *engine.log_externo.lock().unwrap() = Some(Box::new(move |l: &str| {
                 let _ = writeln!(arq.lock().unwrap(), "{l}");
             }));
+            // automatic updates (state changes go to the window with the engine state)
+            let (e1, e2) = (Arc::clone(&engine), Arc::clone(&engine));
+            let atual = Atualizador::new(env!("CARGO_PKG_VERSION"), portable, &data, move |l| e1.log(l), move || e2.emit());
             // state to the window; the log only goes when it changed (it is the biggest part)
             let ultimo_log = Mutex::new(u64::MAX);
             let h2 = h.clone();
-            engine.ao_mudar_estado(move |mut s| {
+            let at2 = Arc::clone(&atual);
+            engine.ao_mudar_estado(move |s| {
+                let mut s = com_atualizacao(s, &at2);
                 let v = s["logVer"].as_u64().unwrap_or(0);
                 let mut u = ultimo_log.lock().unwrap();
                 if *u == v {
@@ -254,7 +290,10 @@ fn main() {
                 *u = v;
                 let _ = h2.emit("estado", s);
             });
-            app.manage(App { engine: Arc::clone(&engine), portable, saindo: Mutex::new(false) });
+            if !cfg!(debug_assertions) {
+                atual.iniciar();
+            }
+            app.manage(App { engine: Arc::clone(&engine), portable, saindo: Mutex::new(false), atual, reiniciar: AtomicBool::new(false) });
 
             let abrir = MenuItem::with_id(app, "abrir", "Open TeleDisk", true, None::<&str>)?;
             let sair = MenuItem::with_id(app, "sair", "Quit", true, None::<&str>)?;

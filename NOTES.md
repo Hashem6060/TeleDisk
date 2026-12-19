@@ -32,7 +32,12 @@ The Electron version (0.11.x and older) is on branch `javascript-edition`.
 - **0.12.0 beta**: **rewritten in Rust with Tauri**; runs on Windows, Linux and macOS. ~8 MB program, ~30 MB of memory in the
   tray. Same channel, index, backup and encryption formats as 0.11. New: Linux (FUSE folder) and macOS (NFS folder) mounts,
   secrets sealed with a key in the OS keychain, a clear message when the TeleDisk channel was deleted or left. Not ported yet:
-  chat sync, folders = private channels (bookkeeping kept), thumbnail preloading, the loading cache, self-update.
+  chat sync, folders = private channels (bookkeeping kept), thumbnail preloading, the loading cache.
+  **Self-update** (`app/src/atualizador.rs`): reads the latest GitHub release; on Windows downloads `TeleDisk-Installer.exe`
+  (installed) or `TeleDisk-Windows-Portable.zip` (portable), checks the SHA-256 GitHub lists for it, and when TeleDisk quits a
+  hidden PowerShell script waits for the process to exit, then runs the installer with `/S` or swaps `TeleDisk.exe`
+  (the old one is kept as `TeleDisk.exe.old` and removed on the next start). Never rename the release files: the updater looks
+  for those names. The installer installs WinFsp if missing (`app/windows/hooks.nsh`).
   The Electron version moved to branch `javascript-edition`.
 
 - **0.11.0 beta**: **automatic updates** from GitHub Releases, built and published by GitHub Actions on every version tag.

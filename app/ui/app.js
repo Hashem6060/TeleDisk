@@ -293,7 +293,7 @@ function renderAtualizacao(u, versao) {
   $('btAtualizarAgora').classList.toggle('oculto', !pronta);
   $('btBaixarAtualizacao').classList.toggle('oculto', !disponivel);
   if (pronta) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is ready. Restart to update (the drive is unmounted for a moment), or it installs the next time you quit TeleDisk.`;
-  else if (disponivel) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is available. This portable version cannot update itself: download the new one.`;
+  else if (disponivel) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is available. Download it from the Releases page.`;
   $('btVerificarAtualizacao').disabled = !u || ['verificando', 'baixando'].includes(u.estado);
   $('infoAtualizacao').textContent = !u ? 'Automatic updates only work in the installed or portable app, not in development mode.'
     : { verificando: 'Checking for updates...', atual: 'You have the latest version. TeleDisk checks for updates on its own every few hours.', baixando: `Downloading TeleDisk ${u.nova}... ${u.progresso}%`,
