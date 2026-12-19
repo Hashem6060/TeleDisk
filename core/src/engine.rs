@@ -1030,6 +1030,17 @@ impl Engine {
                 ix.meta.insert("pastasMigradas".into(), Value::Bool(true));
                 ix.changed();
             }
+            // before 0.14.1 silent videos (marked "animated" by Telegram) were skipped: read every
+            // folder channel again once (files already in the drive are not added twice)
+            if ix.meta.get("pastasRelidas").and_then(|v| v.as_i64()) != Some(1) {
+                if let Some(m) = ix.meta.get_mut("pastas").and_then(|m| m.as_object_mut()) {
+                    for e in m.values_mut().filter_map(|e| e.as_object_mut()) {
+                        e.insert("lastId".into(), json!(0));
+                    }
+                }
+                ix.meta.insert("pastasRelidas".into(), json!(1));
+                ix.changed();
+            }
         }
         self.com_pastas(Some(completo)).await
     }

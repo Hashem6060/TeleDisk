@@ -1070,10 +1070,11 @@ pub fn info_midia(m: &tl::types::Message) -> Option<InfoMidia> {
         }
         tl::enums::MessageMedia::Document(d) => {
             let tl::enums::Document::Document(doc) = d.document.as_ref()? else { return None };
-            let (mut nome, mut audio, mut video) = (None, None, None);
+            let (mut nome, mut audio, mut video, mut animado) = (None, None, None, false);
             for a in &doc.attributes {
                 match a {
-                    tl::enums::DocumentAttribute::Sticker(_) | tl::enums::DocumentAttribute::Animated => return None,
+                    tl::enums::DocumentAttribute::Sticker(_) => return None,
+                    tl::enums::DocumentAttribute::Animated => animado = true,
                     tl::enums::DocumentAttribute::Audio(x) => audio = Some(x),
                     tl::enums::DocumentAttribute::Video(x) => video = Some(x),
                     tl::enums::DocumentAttribute::Filename(f) => nome = Some(f.file_name.clone()),
@@ -1081,6 +1082,11 @@ pub fn info_midia(m: &tl::types::Message) -> Option<InfoMidia> {
                 }
             }
             if audio.is_some_and(|a| a.voice) || video.is_some_and(|v| v.round_message) {
+                return None;
+            }
+            // Telegram marks any silent video "animated" (like a GIF): skip only real GIFs, which
+            // come without a file name (or as "*.gif.mp4"); a named video is a file
+            if animado && nome.as_deref().is_none_or(|n| n.to_lowercase().ends_with(".gif.mp4")) {
                 return None;
             }
             let mime = doc.mime_type.clone();
