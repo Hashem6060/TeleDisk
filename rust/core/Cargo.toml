@@ -1,0 +1,41 @@
+[package]
+name = "teledisk-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TeleDisk engine: Telegram storage, index, WebDAV server and rclone mount"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+anyhow = "1"
+grammers-client = { version = "0.12", default-features = false }
+grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+grammers-mtsender = "0.12"
+grammers-tl-types = "0.12"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+futures-util = "0.3"
+aes = "0.8"
+ctr = "0.9"
+aes-gcm = "0.10"
+scrypt = { version = "0.11", default-features = false }
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+hex = "0.4"
+flate2 = "1"
+unicode-normalization = "0.1"
+percent-encoding = "2"
+httpdate = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+subtle = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+dirs = "5"
+
+[dev-dependencies]
+tempfile = "3"

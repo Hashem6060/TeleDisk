@@ -14,3 +14,9 @@ vendor/winfsp.msi
 
 # local settings
 .claude/
+
+# Rust/Tauri version
+rust/target/
+rust/app/gen/
+rust/app/vendor/*
+!rust/app/vendor/.gitkeep

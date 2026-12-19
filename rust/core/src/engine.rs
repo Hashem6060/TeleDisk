@@ -1,0 +1,1047 @@
+//! Wires everything together: Telegram + index + local server + drive mount (port of src/engine.js).
+//! The state it reports has the same shape as the JS version's, so the same window works on top of it.
+
+use crate::cifra;
+use crate::cofre_local::CofreLocal;
+use crate::index::{now_ms, IndexJson, IndexStore};
+use crate::mount::{self, Mounter, Opcoes as OpcoesMontagem};
+use crate::sessao::Sessao;
+use crate::tg::{Canal, Passo, Tg, Usuario};
+use crate::webdav::{DriveServer, Ganchos};
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+use tokio::sync::Notify;
+
+/// Saved settings (config.json). Secrets are sealed with the local key (see `cofre_local`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_id: Option<String>,
+    /// Sealed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<Canal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter: Option<String>,
+    /// Linux/macOS: folder where the drive is mounted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pasta_montagem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_size_gb: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modo_envio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pasta_cache: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_backup_msg_id: Option<i64>,
+    /// Sealed master key of the file encryption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chave_cifra: Option<String>,
+    #[serde(default)]
+    pub cifrar: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_mount: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_start: Option<bool>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Turns Telegram / internal errors into messages for people.
+pub fn traduz(e: &anyhow::Error) -> String {
+    let m = e.to_string();
+    if m.contains("FLOOD") {
+        let s: u64 = m.split("value: ").nth(1).and_then(|x| x.trim_end_matches(')').parse().ok()).unwrap_or(0);
+        let quando = if s >= 3600 {
+            format!("about {} hour(s)", s.div_ceil(3600))
+        } else if s >= 60 {
+            format!("about {} minute(s)", s.div_ceil(60))
+        } else if s > 0 {
+            format!("{s} seconds")
+        } else {
+            "a few minutes".into()
+        };
+        return format!("Too many attempts: Telegram blocked new tries for {quando}. Wait, then try again.");
+    }
+    let mapa = [
+        ("PHONE_NUMBER_INVALID", "Invalid phone number. Include the country code, e.g. +1 555 000 0000"),
+        ("PHONE_CODE_INVALID", "Wrong code."),
+        ("PHONE_CODE_EXPIRED", "The code expired. Request a new one."),
+        ("PASSWORD_HASH_INVALID", "Wrong two-step verification password."),
+        ("API_ID_INVALID", "Telegram rejected this API key (api_id / api_hash). Check both values at my.telegram.org > API development tools and enter them again."),
+        ("PHONE_NUMBER_BANNED", "Telegram has banned this number."),
+    ];
+    for (k, v) in mapa {
+        if m.contains(k) {
+            return v.into();
+        }
+    }
+    m
+}
+
+/// The country code is required: "+1 555 000 0000" or "001 555 000 0000".
+pub fn normaliza_telefone(p: &str) -> Result<String> {
+    let s = p.trim();
+    let erro = || anyhow!("Incomplete number. Start with + and the country code, e.g. +1 555 000 0000");
+    if !s.starts_with('+') && !s.starts_with("00") {
+        return Err(erro());
+    }
+    let mut d: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    if s.starts_with("00") {
+        d = d[2..].to_string();
+    }
+    if d.len() < 8 || d.len() > 15 {
+        return Err(erro());
+    }
+    Ok(format!("+{d}"))
+}
+
+async fn com_tempo<T>(f: impl std::future::Future<Output = Result<T>>, s: u64) -> Result<T> {
+    tokio::time::timeout(Duration::from_secs(s), f).await.map_err(|_| anyhow!("timed out"))?
+}
+
+type OnState = Box<dyn Fn(Value) + Send + Sync>;
+type LogFn = Box<dyn Fn(&str) + Send + Sync>;
+
+struct Estado {
+    status: &'static str,
+    sem_rede: bool,
+    user: Option<Usuario>,
+    qr: Option<Value>,
+    dica_senha: String,
+    letras: Vec<String>,
+    log: VecDeque<String>,
+    log_ver: u64,
+    ultima_busca: Option<i64>,
+}
+
+pub struct Engine {
+    pub data_dir: PathBuf,
+    config_file: PathBuf,
+    pub config: Mutex<Config>,
+    cofre: CofreLocal,
+    pub index: Arc<Mutex<IndexStore>>,
+    tg: Mutex<Option<Arc<Tg>>>,
+    server: Mutex<Option<Arc<DriveServer>>>,
+    pub mounter: Mounter,
+    st: Mutex<Estado>,
+    on_state: Mutex<Option<OnState>>,
+    emit_pendente: Mutex<bool>,
+    qr_cancel: Mutex<Option<Arc<Notify>>>,
+    acordar: Notify,
+    fila: tokio::sync::Mutex<()>,
+    salvar_index: Arc<Notify>,
+    backup_agendado: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    timers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    eu: Mutex<Weak<Engine>>,
+    pub versao: String,
+    canal_perdido: std::sync::atomic::AtomicBool,
+    pub log_externo: Mutex<Option<LogFn>>,
+}
+
+/// Hooks given to the WebDAV server (holds a weak link: the engine owns the server).
+struct GanchosEngine(Weak<Engine>);
+impl Ganchos for GanchosEngine {
+    fn mudou(&self) {
+        if let Some(e) = self.0.upgrade() {
+            e.index_mudou();
+        }
+    }
+    fn log(&self, linha: String) {
+        if let Some(e) = self.0.upgrade() {
+            e.log(linha);
+        }
+    }
+    fn atividade(&self) {
+        if let Some(e) = self.0.upgrade() {
+            e.emit();
+        }
+    }
+    fn chave_cifra(&self) -> Option<cifra::Key> {
+        let e = self.0.upgrade()?;
+        if !e.config.lock().unwrap().cifrar {
+            return None;
+        }
+        let tg = e.tg.lock().unwrap().clone()?;
+        let k = *tg.chave.lock().unwrap();
+        k
+    }
+}
+
+impl Engine {
+    pub fn new(data_dir: PathBuf, rclone: PathBuf, versao: &str) -> Result<Arc<Engine>> {
+        std::fs::create_dir_all(&data_dir)?;
+        let config_file = data_dir.join("config.json");
+        let config: Config = std::fs::read(&config_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let conta = format!("local-key-{:x}", {
+            use sha2::Digest;
+            let h = sha2::Sha256::digest(data_dir.to_string_lossy().as_bytes());
+            u64::from_be_bytes(h[..8].try_into().unwrap())
+        });
+        let cofre = CofreLocal::abrir(&data_dir, &conta)?;
+        let cache = PathBuf::from(config.pasta_cache.clone().unwrap_or_else(|| data_dir.to_string_lossy().into_owned())).join("cache");
+        let e = Arc::new_cyclic(|w: &Weak<Engine>| {
+            let w2 = w.clone();
+            Engine {
+                index: Arc::new(Mutex::new(IndexStore::new(data_dir.join("index.json")))),
+                data_dir: data_dir.clone(),
+                config_file,
+                config: Mutex::new(config),
+                cofre,
+                tg: Mutex::new(None),
+                server: Mutex::new(None),
+                mounter: Mounter::new(rclone, cache, Arc::new(move |l| {
+                    if let Some(e) = w2.upgrade() {
+                        e.log(l);
+                    }
+                })),
+                st: Mutex::new(Estado { status: "desconectado", sem_rede: false, user: None, qr: None, dica_senha: String::new(), letras: vec![], log: VecDeque::new(), log_ver: 0, ultima_busca: None }),
+                on_state: Mutex::new(None),
+                emit_pendente: Mutex::new(false),
+                qr_cancel: Mutex::new(None),
+                acordar: Notify::new(),
+                fila: tokio::sync::Mutex::new(()),
+                salvar_index: Arc::new(Notify::new()),
+                backup_agendado: Mutex::new(None),
+                timers: Mutex::new(vec![]),
+                eu: Mutex::new(w.clone()),
+                versao: versao.to_string(),
+                canal_perdido: std::sync::atomic::AtomicBool::new(false),
+                log_externo: Mutex::new(None),
+            }
+        });
+        if !e.cofre.no_chaveiro {
+            e.log("No system keychain found: the login is protected by a key file in the data folder.".into());
+        }
+        e.index.lock().unwrap().load();
+        // background saver: writes the index at most about once a second, off the request path
+        let w = Arc::downgrade(&e);
+        let aviso = Arc::clone(&e.salvar_index);
+        tokio::spawn(async move {
+            loop {
+                aviso.notified().await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let Some(e) = w.upgrade() else { return };
+                let (arq, dados) = {
+                    let ix = e.index.lock().unwrap();
+                    (ix.file.clone(), serde_json::to_vec(&ix.to_json()))
+                };
+                if let Ok(d) = dados {
+                    let _ = tokio::task::spawn_blocking(move || crate::index::write_atomic(&arq, &d)).await;
+                }
+            }
+        });
+        Ok(e)
+    }
+
+    fn eu(&self) -> Arc<Engine> {
+        self.eu.lock().unwrap().upgrade().expect("engine alive")
+    }
+
+    pub fn ao_mudar_estado(&self, f: impl Fn(Value) + Send + Sync + 'static) {
+        *self.on_state.lock().unwrap() = Some(Box::new(f));
+    }
+
+    pub fn log(&self, linha: String) {
+        let l = format!("[{}] {linha}", chrono::Local::now().format("%H:%M:%S"));
+        if let Some(f) = self.log_externo.lock().unwrap().as_ref() {
+            f(&l);
+        }
+        {
+            let mut st = self.st.lock().unwrap();
+            st.log.push_back(l);
+            if st.log.len() > 300 {
+                st.log.pop_front();
+            }
+            st.log_ver += 1;
+        }
+        self.emit();
+    }
+
+    /// Sends the state to the window at most every 100 ms.
+    pub fn emit(&self) {
+        {
+            let mut p = self.emit_pendente.lock().unwrap();
+            if *p {
+                return;
+            }
+            *p = true;
+        }
+        let e = self.eu();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            *e.emit_pendente.lock().unwrap() = false;
+            let s = e.state();
+            if let Some(f) = e.on_state.lock().unwrap().as_ref() {
+                f(s);
+            }
+        });
+    }
+
+    fn set_status(&self, s: &'static str) {
+        self.st.lock().unwrap().status = s;
+        self.emit();
+    }
+    pub fn status(&self) -> &'static str {
+        self.st.lock().unwrap().status
+    }
+
+    pub fn save_config(&self) {
+        let c = self.config.lock().unwrap().clone();
+        if let Ok(b) = serde_json::to_vec_pretty(&c) {
+            if let Err(e) = crate::index::write_atomic(&self.config_file, &b) {
+                self.log(format!("Could not save the settings: {e}"));
+            }
+        }
+    }
+
+    fn api(&self) -> Option<(i32, String)> {
+        let c = self.config.lock().unwrap();
+        let id: i32 = c.api_id.as_ref()?.parse().ok()?;
+        let hash = String::from_utf8(self.cofre.abrir_selado(c.api_hash.as_ref()?).ok()?).ok()?;
+        Some((id, hash))
+    }
+
+    fn tg(&self) -> Result<Arc<Tg>> {
+        self.tg.lock().unwrap().clone().ok_or_else(|| anyhow!("Connect to Telegram first."))
+    }
+
+    fn sessao_arquivo(&self) -> PathBuf {
+        self.data_dir.join("session.dat")
+    }
+
+    fn novo_cliente(&self, limpo: bool) -> Result<Arc<Tg>> {
+        if let Some(t) = self.tg.lock().unwrap().take() {
+            t.desconectar();
+        }
+        let (id, hash) = self.api().ok_or_else(|| anyhow!("Telegram API key not configured."))?;
+        let s = Arc::new(Sessao::abrir(self.sessao_arquivo(), self.cofre.clone()));
+        if limpo {
+            s.apagar();
+        }
+        let tg = Tg::conectar(id, &hash, s);
+        *self.tg.lock().unwrap() = Some(Arc::clone(&tg));
+        self.carregar_chave();
+        Ok(tg)
+    }
+
+    // ---------- State for the window ----------
+    pub fn state(&self) -> Value {
+        let stats = self.index.lock().unwrap().stats();
+        let cifra = self.cifra_info();
+        let atividade: Vec<Value> = self
+            .server
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.atividades().into_iter().filter(|a| a.kind != "baixando" || a.done >= 8 * 1024 * 1024).map(|a| serde_json::to_value(a).unwrap()).collect())
+            .unwrap_or_default();
+        let c = self.config.lock().unwrap().clone();
+        let st = self.st.lock().unwrap();
+        let montado = self.mounter.alvo().map(|a| json!({ "letter": a, "mode": self.mounter.modo() }));
+        json!({
+            "status": st.status,
+            "semRede": st.sem_rede,
+            "user": st.user,
+            "hasApi": c.api_id.is_some() && c.api_hash.is_some(),
+            "apiPropria": true,
+            "qr": st.qr,
+            "dicaSenha": if st.status == "aguardando-senha" { st.dica_senha.clone() } else { String::new() },
+            "channel": c.channel.as_ref().map(|c| json!({ "title": c.title })),
+            "mounted": montado,
+            "letter": c.letter.clone().unwrap_or_else(|| "T".into()),
+            "pastaMontagem": c.pasta_montagem.clone().unwrap_or_else(mount::pasta_padrao),
+            "plataforma": std::env::consts::OS,
+            "cacheSizeGB": c.cache_size_gb.unwrap_or(10),
+            "modoEnvio": if c.modo_envio.as_deref() == Some("cache") { "cache" } else { "direto" },
+            "pastaCache": c.pasta_cache.clone().unwrap_or_else(|| self.data_dir.to_string_lossy().into_owned()),
+            "cachePreviasMB": 0,
+            "cifra": cifra,
+            "freeLetters": st.letras,
+            "winfsp": mount::winfsp_instalado(),
+            "fuse": mount::fuse_disponivel(),
+            "rclone": self.mounter.tem_rclone(),
+            "stats": stats,
+            "activity": atividade,
+            "log": st.log.iter().rev().take(80).rev().cloned().collect::<Vec<_>>(),
+            "logVer": st.log_ver,
+            "atualizacao": Value::Null,
+            "versao": self.versao,
+            "dataDir": self.data_dir,
+            "sync": { "rodando": false, "marcadas": 0, "auto": false, "ultimaBusca": st.ultima_busca, "modo": "intervalo", "intervaloMin": 15, "horario": "03:00", "pastas": [] },
+            "previas": Value::Null,
+            "miniaturas": { "ligado": false },
+            "nativo": "rust",
+        })
+    }
+
+    // ---------- Optional file encryption ----------
+    fn cofre_conta(&self) -> Option<cifra::Cofre> {
+        self.index.lock().unwrap().meta.get("cifra").and_then(|v| serde_json::from_value(v.clone()).ok())
+    }
+
+    fn carregar_chave(&self) {
+        let Some(tg) = self.tg.lock().unwrap().clone() else { return };
+        let mut k = None;
+        if let Some(sel) = self.config.lock().unwrap().chave_cifra.clone() {
+            if let Ok(b) = self.cofre.abrir_selado(&sel) {
+                if let Ok(key) = <[u8; 32]>::try_from(b.as_slice()) {
+                    let ok = self.cofre_conta().map(|c| c.id.is_empty() || c.id == cifra::id_chave(&key)).unwrap_or(true);
+                    if ok {
+                        k = Some(key);
+                    }
+                }
+            }
+        }
+        *tg.chave.lock().unwrap() = k;
+    }
+
+    fn cifra_info(&self) -> Value {
+        let existe = self.index.lock().unwrap().meta.contains_key("cifra");
+        let tem = self.tg.lock().unwrap().as_ref().is_some_and(|t| t.chave.lock().unwrap().is_some());
+        json!({ "ligado": self.config.lock().unwrap().cifrar && tem, "existe": existe, "desbloqueada": tem, "precisaSenha": existe && !tem })
+    }
+
+    fn guardar_chave(&self, k: cifra::Key) -> Result<()> {
+        self.config.lock().unwrap().chave_cifra = Some(self.cofre.selar(&k));
+        *self.tg()?.chave.lock().unwrap() = Some(k);
+        Ok(())
+    }
+
+    pub async fn cifra_ligar(&self, senha: &str) -> Result<Value> {
+        let tg = self.tg()?;
+        let _ = self.buscar_mudancas().await; // another PC may have already created the key
+        let atual = *tg.chave.lock().unwrap();
+        let k = match (self.cofre_conta(), atual) {
+            (Some(_), Some(k)) if senha.is_empty() => k,
+            (Some(c), _) => cifra::abrir_cofre(&c, senha)?,
+            (None, _) => {
+                let (k, c) = cifra::criar_cofre(senha)?;
+                self.index.lock().unwrap().meta.insert("cifra".into(), serde_json::to_value(c)?);
+                self.index_mudou();
+                self.log("Encryption key created. Keep the password: without it nobody can open the encrypted files.".into());
+                k
+            }
+        };
+        self.guardar_chave(k)?;
+        self.config.lock().unwrap().cifrar = true;
+        self.save_config();
+        self.log("Encryption on: the next files uploaded will be encrypted.".into());
+        Ok(self.cifra_info())
+    }
+
+    pub fn cifra_desligar(&self) -> Value {
+        self.config.lock().unwrap().cifrar = false;
+        self.save_config();
+        self.log("Encryption off for future uploads (files that are already encrypted still open).".into());
+        self.cifra_info()
+    }
+
+    pub fn cifra_desbloquear(&self, senha: &str) -> Result<Value> {
+        let c = self.cofre_conta().ok_or_else(|| anyhow!("No encrypted files in this account."))?;
+        self.guardar_chave(cifra::abrir_cofre(&c, senha)?)?;
+        self.save_config();
+        self.log("Encryption password accepted: encrypted files now open on this computer.".into());
+        Ok(self.cifra_info())
+    }
+
+    pub fn cifra_trocar(&self, atual: &str, nova: &str) -> Result<Value> {
+        let c = self.cofre_conta().ok_or_else(|| anyhow!("Encryption has not been turned on yet."))?;
+        let k = cifra::abrir_cofre(&c, atual)?;
+        let novo = cifra::embrulhar(&k, nova)?;
+        self.index.lock().unwrap().meta.insert("cifra".into(), serde_json::to_value(novo)?);
+        self.index_mudou();
+        self.guardar_chave(k)?;
+        self.save_config();
+        self.log("Encryption password changed.".into());
+        Ok(self.cifra_info())
+    }
+
+    // ---------- API key and login ----------
+    /// The user's own Telegram app key (public downloads ship without one). Only while signed out.
+    pub fn salvar_chave_api(&self, api_id: &str, api_hash: &str) -> Result<()> {
+        let id = api_id.trim();
+        let hash = api_hash.trim().to_lowercase();
+        if id.len() < 3 || id.len() > 12 || !id.chars().all(|c| c.is_ascii_digit()) {
+            bail!("The api_id is a number (usually 5 to 10 digits). Copy it from my.telegram.org > API development tools.");
+        }
+        if hash.len() != 32 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            bail!("The api_hash has 32 characters (0-9 and a-f). Copy it from my.telegram.org > API development tools.");
+        }
+        if !["desconectado", "aguardando-qr"].contains(&self.status()) {
+            bail!("Sign out first to change the API key.");
+        }
+        self.qr_cancelar();
+        if let Some(t) = self.tg.lock().unwrap().take() {
+            t.desconectar();
+        }
+        {
+            let mut c = self.config.lock().unwrap();
+            c.api_id = Some(id.to_string());
+            c.api_hash = Some(self.cofre.selar(hash.as_bytes()));
+        }
+        self.save_config();
+        self.log(format!("Telegram API key saved (api_id {id})."));
+        Ok(())
+    }
+
+    /// On app start: signs in with the saved login. Without internet it retries by itself until it works.
+    pub async fn resume(&self) -> bool {
+        let tem_sessao = Sessao::abrir(self.sessao_arquivo(), self.cofre.clone()).tem_chave();
+        if self.api().is_none() || !tem_sessao {
+            self.log(format!("No saved login (key: {}, session: {}). Showing the login screen.", if self.api().is_some() { "ok" } else { "missing" }, if tem_sessao { "ok" } else { "empty" }));
+            self.set_status("desconectado");
+            return false;
+        }
+        self.log("Signing in with the saved login...".into());
+        self.set_status("reconectando");
+        let mut t = 0u64;
+        while self.status() == "reconectando" {
+            let r: Result<bool> = async {
+                let tg = self.novo_cliente(false)?;
+                com_tempo(tg.sessao_valida(), 25).await
+            }
+            .await;
+            match r {
+                Ok(false) => {
+                    self.log("Telegram ended this session (removed under Devices?). Sign in again.".into());
+                    Sessao::abrir(self.sessao_arquivo(), self.cofre.clone()).apagar();
+                    self.set_status("desconectado");
+                    return false;
+                }
+                Ok(true) => {
+                    if self.status() != "reconectando" {
+                        return false;
+                    }
+                    match self.depois_do_login().await {
+                        Ok(()) => return true,
+                        Err(e) => self.log(format!("Sign-in did not finish ({}).", traduz(&e))),
+                    }
+                }
+                Err(e) => self.log(format!("No connection to Telegram ({}).", traduz(&e))),
+            }
+            if self.status() != "reconectando" {
+                return false;
+            }
+            let seg = (5 * (t + 1)).min(30);
+            t += 1;
+            self.st.lock().unwrap().sem_rede = true;
+            self.log(format!("Retrying in {seg}s..."));
+            tokio::select! {
+                _ = self.acordar.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(seg)) => {}
+            }
+        }
+        self.st.lock().unwrap().sem_rede = false;
+        false
+    }
+
+    /// "Sign in with another account" while reconnecting.
+    pub fn parar_reconexao(&self) {
+        if self.status() != "reconectando" {
+            return;
+        }
+        self.st.lock().unwrap().sem_rede = false;
+        self.set_status("desconectado");
+        self.acordar.notify_waiters();
+        if let Some(t) = self.tg.lock().unwrap().take() {
+            t.desconectar();
+        }
+    }
+
+    pub async fn qr_iniciar(&self) -> Result<()> {
+        if self.qr_cancel.lock().unwrap().is_some() || self.status() == "reconectando" {
+            return Ok(());
+        }
+        let cancel = Arc::new(Notify::new());
+        *self.qr_cancel.lock().unwrap() = Some(Arc::clone(&cancel));
+        let r: Result<()> = async {
+            let tg = self.novo_cliente(true)?;
+            self.set_status("aguardando-qr");
+            let me = self.eu();
+            let passo = tg
+                .qr_login(
+                    move |url, expires| {
+                        if let Ok(code) = qrcode::QrCode::new(url.as_bytes()) {
+                            let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(320, 320).quiet_zone(true).build();
+                            let data = format!("data:image/svg+xml;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, svg));
+                            me.st.lock().unwrap().qr = Some(json!({ "dataUrl": data, "expires": expires }));
+                            me.emit();
+                        }
+                    },
+                    Arc::clone(&cancel),
+                )
+                .await?;
+            self.st.lock().unwrap().qr = None;
+            match passo {
+                Passo::PrecisaSenha { dica } => self.pedir_senha(dica),
+                Passo::Pronto => self.depois_do_login().await?,
+            }
+            Ok(())
+        }
+        .await;
+        {
+            let mut q = self.qr_cancel.lock().unwrap();
+            if q.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cancel)) {
+                *q = None;
+            }
+        }
+        self.st.lock().unwrap().qr = None;
+        if let Err(e) = r {
+            if e.to_string().contains("QR login cancelled") {
+                return Ok(());
+            }
+            if self.status() == "aguardando-qr" {
+                self.set_status("desconectado");
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn qr_cancelar(&self) {
+        let Some(c) = self.qr_cancel.lock().unwrap().take() else { return };
+        c.notify_one();
+        self.st.lock().unwrap().qr = None;
+        if self.status() == "aguardando-qr" {
+            self.set_status("desconectado");
+        }
+    }
+
+    pub async fn enviar_codigo(&self, phone: &str) -> Result<Value> {
+        let phone = normaliza_telefone(phone)?;
+        self.qr_cancelar();
+        let tg = self.novo_cliente(true)?;
+        tg.enviar_codigo(&phone).await?;
+        self.set_status("aguardando-codigo");
+        self.log(format!("Code sent to {phone}"));
+        Ok(json!({ "viaApp": true }))
+    }
+
+    pub async fn entrar(&self, code: &str) -> Result<Value> {
+        match self.tg()?.entrar(code).await? {
+            Passo::PrecisaSenha { dica } => {
+                self.pedir_senha(dica);
+                Ok(json!({ "needPassword": true }))
+            }
+            Passo::Pronto => {
+                self.depois_do_login().await?;
+                Ok(json!({ "needPassword": false }))
+            }
+        }
+    }
+
+    fn pedir_senha(&self, dica: String) {
+        self.st.lock().unwrap().dica_senha = dica;
+        self.set_status("aguardando-senha");
+    }
+
+    pub async fn senha(&self, pw: &str) -> Result<Value> {
+        self.tg()?.checar_senha(pw).await?;
+        self.depois_do_login().await?;
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Back from the code or password step to the start of the login.
+    pub fn voltar_login(&self) {
+        if !["aguardando-codigo", "aguardando-senha"].contains(&self.status()) {
+            return;
+        }
+        self.st.lock().unwrap().dica_senha.clear();
+        if let Some(t) = self.tg.lock().unwrap().take() {
+            t.desconectar();
+        }
+        self.set_status("desconectado");
+    }
+
+    async fn depois_do_login(&self) -> Result<()> {
+        let tg = self.tg()?;
+        self.st.lock().unwrap().qr = None;
+        let user = com_tempo(tg.me(), 30).await?;
+        self.log(format!("Connected as {}", if user.name.is_empty() { &user.phone } else { &user.name }));
+        self.st.lock().unwrap().user = Some(user);
+        let salvo = self.config.lock().unwrap().channel.clone();
+        let (canal, criado) = com_tempo(tg.garantir_canal(salvo.as_ref()), 60).await?;
+        self.log(format!("{} {}", if criado { "Private channel created:" } else { "Using channel:" }, canal.title));
+        self.config.lock().unwrap().channel = Some(canal);
+        self.save_config();
+        self.carregar_index(criado).await;
+        self.carregar_chave();
+        if self.cofre_conta().is_some() && tg.chave.lock().unwrap().is_none() {
+            self.log("This account has encrypted files: enter the password in Settings > Encryption to open them on this computer.".into());
+        }
+        self.st.lock().unwrap().sem_rede = false;
+        self.set_status("conectado");
+        self.iniciar_servidor().await?;
+        self.iniciar_timers();
+        if self.config.lock().unwrap().auto_mount != Some(false) {
+            let e = self.eu();
+            tokio::spawn(async move {
+                if let Err(x) = e.montar(None).await {
+                    e.log(format!("Could not mount the drive: {}", traduz(&x)));
+                }
+            });
+        }
+        Ok(())
+    }
+
+    // ---------- Index: local file + backup in the channel + merge between computers ----------
+    fn arq_base(&self) -> PathBuf {
+        self.data_dir.join("index-base.json")
+    }
+    fn ler_base(&self) -> Option<IndexJson> {
+        std::fs::read(self.arq_base()).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    }
+    fn gravar_base(&self, j: &IndexJson) {
+        if let Ok(b) = serde_json::to_vec(j) {
+            let _ = crate::index::write_atomic(&self.arq_base(), &b);
+        }
+    }
+
+    async fn carregar_index(&self, novo: bool) {
+        let tem_local = self.index.lock().unwrap().load();
+        if novo {
+            if !tem_local {
+                let _ = self.index.lock().unwrap().save_now();
+            }
+            return;
+        }
+        let conhecido = if tem_local { self.config.lock().unwrap().last_backup_msg_id } else { None };
+        if let Ok(tg) = self.tg() {
+            match tg.ultimo_index(conhecido, false).await {
+                Ok(Some((id, Some(j)))) => {
+                    if !tem_local {
+                        {
+                            let mut ix = self.index.lock().unwrap();
+                            ix.from_json(j.clone());
+                            let _ = ix.save_now();
+                        }
+                        self.gravar_base(&j);
+                        self.config.lock().unwrap().last_backup_msg_id = Some(id);
+                        self.save_config();
+                        let n = self.index.lock().unwrap().stats().files;
+                        self.log(format!("Index restored from Telegram ({n} files)."));
+                    } else {
+                        self.aplicar_remoto(id, j);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => self.log(format!("Could not read the index from the channel: {}", traduz(&e))),
+            }
+        }
+        let s = self.index.lock().unwrap().stats();
+        self.log(format!("Index: {} files, {} folders.", s.files, s.dirs));
+    }
+
+    /// Merges the index another computer saved in the channel with this one.
+    fn aplicar_remoto(&self, msg_id: i64, remoto: IndexJson) {
+        let base = self.ler_base();
+        let antes = self.index.lock().unwrap().stats().files;
+        let local = self.index.lock().unwrap().to_json();
+        let (json, igual) = crate::merge::mesclar(base.as_ref(), &local, &remoto);
+        {
+            let mut ix = self.index.lock().unwrap();
+            ix.from_json(json);
+            let _ = ix.save_now();
+        }
+        self.gravar_base(&remoto);
+        self.config.lock().unwrap().last_backup_msg_id = Some(msg_id);
+        self.save_config();
+        if !igual {
+            self.index_mudou(); // uploads the merged version
+        }
+        self.carregar_chave();
+        let depois = self.index.lock().unwrap().stats().files as i64;
+        let d = depois - antes as i64;
+        self.log(format!("Changes from another computer applied ({}{d} files).", if d >= 0 { "+" } else { "" }));
+    }
+
+    /// Looks in the channel for a newer index saved by another computer.
+    pub async fn buscar_mudancas(&self) -> Result<bool> {
+        self.buscar(false).await
+    }
+
+    async fn buscar(&self, rapido: bool) -> Result<bool> {
+        let _f = self.fila.lock().await;
+        let tg = self.tg()?;
+        let conhecido = self.config.lock().unwrap().last_backup_msg_id;
+        let r = tg.ultimo_index(conhecido, rapido).await?;
+        self.st.lock().unwrap().ultima_busca = Some(now_ms());
+        self.emit();
+        match r {
+            Some((id, Some(j))) => {
+                self.aplicar_remoto(id, j);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// The tree changed: save soon and back up to the channel after 30 s of quiet.
+    pub fn index_mudou(&self) {
+        self.salvar_index.notify_one();
+        self.emit();
+        let mut b = self.backup_agendado.lock().unwrap();
+        if let Some(h) = b.take() {
+            h.abort();
+        }
+        let e = self.eu();
+        *b = Some(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            e.backup_agendado.lock().unwrap().take();
+            if let Err(x) = e.backup().await {
+                e.log(format!("Index backup failed: {}", traduz(&x)));
+            }
+        }));
+    }
+
+    pub async fn backup(&self) -> Result<()> {
+        let tg = self.tg()?;
+        if tg.canal().is_none() {
+            return Ok(());
+        }
+        let _f = self.fila.lock().await;
+        // before saving, merge whatever another computer changed (so its work is not overwritten)
+        let conhecido = self.config.lock().unwrap().last_backup_msg_id;
+        match tg.ultimo_index(conhecido, false).await {
+            Ok(Some((id, Some(j)))) => self.aplicar_remoto(id, j),
+            Ok(_) => {}
+            Err(e) => self.log(format!("Could not check the index in the channel: {}", traduz(&e))),
+        }
+        let json = self.index.lock().unwrap().to_json();
+        let id = tg.backup_index(&json).await?;
+        let rev = json.rev;
+        let antigo = {
+            let mut c = self.config.lock().unwrap();
+            let a = c.last_backup_msg_id;
+            c.last_backup_msg_id = Some(id);
+            a
+        };
+        self.save_config();
+        self.gravar_base(&json);
+        if let Some(a) = antigo.filter(|a| *a != id) {
+            let _ = tg.apagar_mensagens(&[a], None).await;
+        }
+        self.log(format!("Index saved to Telegram (rev {rev})."));
+        Ok(())
+    }
+
+    fn iniciar_timers(&self) {
+        self.parar_timers();
+        let e = self.eu();
+        // every minute: the quick check (pinned message); a full search every 5 minutes in case a pin failed
+        let h = tokio::spawn(async move {
+            let mut n = 0u64;
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                n += 1;
+                if let Err(x) = e.buscar(!n.is_multiple_of(5)).await {
+                    let m = traduz(&x);
+                    if m.contains("CHANNEL_PRIVATE") || m.contains("CHANNEL_INVALID") {
+                        // the channel was deleted or left on Telegram: say it once, clearly, not every minute
+                        if !e.canal_perdido.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            e.log("The TeleDisk channel cannot be reached anymore (deleted or left on Telegram?). New files cannot be saved. Sign out and sign in again to create a new channel.".into());
+                        }
+                    } else {
+                        e.log(format!("Checking for changes failed: {m}"));
+                    }
+                }
+                if e.mounter.caiu() {
+                    e.log("The drive was unmounted unexpectedly.".into());
+                    if e.status() == "montado" {
+                        e.set_status("conectado");
+                    }
+                }
+            }
+        });
+        self.timers.lock().unwrap().push(h);
+    }
+
+    fn parar_timers(&self) {
+        for h in self.timers.lock().unwrap().drain(..) {
+            h.abort();
+        }
+    }
+
+    async fn iniciar_servidor(&self) -> Result<()> {
+        if self.server.lock().unwrap().is_some() {
+            return Ok(());
+        }
+        let token = hex::encode(rand::random::<[u8; 24]>());
+        let s = DriveServer::new(Arc::clone(&self.index), self.tg()?, token, Arc::new(GanchosEngine(self.eu.lock().unwrap().clone())));
+        let port = s.listen().await?;
+        *self.server.lock().unwrap() = Some(s);
+        self.log(format!("Local server ready on port {port}"));
+        Ok(())
+    }
+
+    // ---------- Drive ----------
+    pub async fn letras(&self) -> Vec<String> {
+        let l = mount::letras_livres(self.mounter.alvo().as_deref()).await;
+        self.st.lock().unwrap().letras = l.clone();
+        self.emit();
+        l
+    }
+
+    /// Mounts the drive. `alvo`: a letter on Windows, a folder elsewhere (None = the saved one).
+    pub async fn montar(&self, alvo: Option<String>) -> Result<Value> {
+        let s = self.server.lock().unwrap().clone().ok_or_else(|| anyhow!("Connect to Telegram first."))?;
+        if self.mounter.alvo().is_some() {
+            return Ok(self.state());
+        }
+        let alvo = if cfg!(windows) {
+            match alvo.filter(|a| !a.is_empty()) {
+                Some(l) => {
+                    self.config.lock().unwrap().letter = Some(l.clone());
+                    l
+                }
+                None => {
+                    // automatic: the saved letter (default T) or the first free one from the end
+                    let livres = mount::letras_livres(None).await;
+                    let pref = self.config.lock().unwrap().letter.clone().unwrap_or_else(|| "T".into());
+                    if livres.contains(&pref) || livres.is_empty() {
+                        pref
+                    } else {
+                        let l = if livres.contains(&"T".to_string()) { "T".to_string() } else { livres.last().unwrap().clone() };
+                        self.config.lock().unwrap().letter = Some(l.clone());
+                        l
+                    }
+                }
+            }
+        } else {
+            let p = alvo.filter(|a| !a.trim().is_empty()).or_else(|| self.config.lock().unwrap().pasta_montagem.clone()).unwrap_or_else(mount::pasta_padrao);
+            self.config.lock().unwrap().pasta_montagem = Some(p.clone());
+            p
+        };
+        self.save_config();
+        let (cache_gb, com_cache) = {
+            let c = self.config.lock().unwrap();
+            (c.cache_size_gb.unwrap_or(10), c.modo_envio.as_deref() == Some("cache"))
+        };
+        let port = *s.port.lock().unwrap();
+        let token = s_token(&s);
+        let modo = self.mounter.montar(OpcoesMontagem { alvo, port, token, cache_gb, com_cache }).await?;
+        self.set_status("montado");
+        let caminho = self.mounter.caminho().unwrap_or_default();
+        self.log(format!("Drive {caminho} mounted ({}).", if modo == mount::Modo::Rclone { "full mode" } else { "native mode" }));
+        Ok(self.state())
+    }
+
+    pub async fn desmontar(&self) {
+        self.mounter.desmontar().await;
+        if self.status() == "montado" {
+            self.set_status("conectado");
+        }
+        self.log("Drive unmounted.".into());
+    }
+
+    /// Settings screen. Returns whether the drive must be remounted for them to apply.
+    pub fn salvar_opcoes(&self, o: &Value) -> bool {
+        let mut remontar = false;
+        {
+            let mut c = self.config.lock().unwrap();
+            if let Some(v) = o.get("autoMount").and_then(|v| v.as_bool()) {
+                c.auto_mount = Some(v);
+            }
+            if let Some(v) = o.get("autoStart").and_then(|v| v.as_bool()) {
+                c.auto_start = Some(v);
+            }
+            if let Some(v) = o.get("cacheSizeGB").and_then(|v| v.as_u64()) {
+                c.cache_size_gb = Some(v.clamp(1, 500) as u32);
+            }
+            if let Some(m) = o.get("modoEnvio").and_then(|v| v.as_str()) {
+                let m = if m == "cache" { "cache" } else { "direto" };
+                if c.modo_envio.as_deref().unwrap_or("direto") != m {
+                    remontar = true;
+                }
+                c.modo_envio = Some(m.into());
+            }
+        }
+        self.save_config();
+        self.emit();
+        remontar && self.mounter.alvo().is_some()
+    }
+
+    pub fn enviando(&self) -> bool {
+        self.server.lock().unwrap().as_ref().is_some_and(|s| s.enviando())
+    }
+
+    pub async fn sair(&self) -> Result<()> {
+        self.shutdown().await;
+        if let Ok(tg) = self.tg() {
+            tg.sair().await;
+            tg.desconectar();
+        }
+        self.tg.lock().unwrap().take();
+        Sessao::abrir(self.sessao_arquivo(), self.cofre.clone()).apagar();
+        {
+            let mut c = self.config.lock().unwrap();
+            c.channel = None;
+            c.last_backup_msg_id = None;
+            c.chave_cifra = None;
+            c.cifrar = false;
+        }
+        self.save_config();
+        let _ = std::fs::remove_file(self.data_dir.join("index.json"));
+        let _ = std::fs::remove_file(self.arq_base());
+        self.index.lock().unwrap().reset();
+        self.st.lock().unwrap().user = None;
+        self.set_status("desconectado");
+        Ok(())
+    }
+
+    /// Unmounts, uploads a pending index backup and saves everything (app quitting or signing out).
+    pub async fn shutdown(&self) {
+        self.parar_timers();
+        self.mounter.desmontar().await;
+        let pendente = self.backup_agendado.lock().unwrap().take();
+        if let Some(h) = pendente {
+            h.abort();
+            if let Err(e) = self.backup().await {
+                self.log(format!("Index backup failed: {}", traduz(&e)));
+            }
+        }
+        let _ = self.index.lock().unwrap().save_now();
+        let s = self.server.lock().unwrap().take();
+        if let Some(s) = s {
+            s.aguardar_orfas().await;
+        }
+        if self.status() == "montado" {
+            self.set_status("conectado");
+        }
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+}
+
+fn s_token(s: &DriveServer) -> String {
+    s.token().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telefone() {
+        assert_eq!(normaliza_telefone("+1 555 000 0000").unwrap(), "+15550000000");
+        assert_eq!(normaliza_telefone("00965 1234 5678").unwrap(), "+96512345678");
+        assert!(normaliza_telefone("5550000").is_err());
+    }
+
+    #[test]
+    fn traduz_flood() {
+        let e = anyhow!("request error: rpc error 420: FLOOD_WAIT (value: 1500)");
+        assert!(traduz(&e).contains("about 25 minute(s)"));
+        assert_eq!(traduz(&anyhow!("rpc error 400: PASSWORD_HASH_INVALID")), "Wrong two-step verification password.");
+    }
+}
