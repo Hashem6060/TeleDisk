@@ -292,19 +292,22 @@ function renderAtualizacao(u, versao) {
   $('avisoAtualizacao').classList.toggle('oculto', !(pronta || disponivel));
   $('btAtualizarAgora').classList.toggle('oculto', !pronta);
   $('btBaixarAtualizacao').classList.toggle('oculto', !disponivel);
+  $('btInstalarAtualizacao').classList.toggle('oculto', !pronta);
   if (pronta) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is ready. Restart to update (the drive is unmounted for a moment), or it installs the next time you quit TeleDisk.`;
   else if (disponivel) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is available. Download it from the Releases page.`;
   $('btVerificarAtualizacao').disabled = !u || ['verificando', 'baixando'].includes(u.estado);
   $('infoAtualizacao').textContent = !u ? 'Automatic updates only work in the installed or portable app, not in development mode.'
     : { verificando: 'Checking for updates...', atual: 'You have the latest version. TeleDisk checks for updates on its own every few hours.', baixando: `Downloading TeleDisk ${u.nova}... ${u.progresso}%`,
-      pronto: `TeleDisk ${u.nova} is downloaded and ready to install.`, disponivel: `TeleDisk ${u.nova} is available to download.`,
+      pronto: `TeleDisk ${u.nova} is downloaded and ready. Click Restart and update, or it installs the next time you quit TeleDisk.`, disponivel: `TeleDisk ${u.nova} is available to download.`,
       erro: `Could not check for updates: ${u.erro || 'unknown error'}. It will try again later.`, parado: 'TeleDisk checks for updates shortly after it starts.' }[u.estado] || '';
 }
 $('btVerificarAtualizacao').onclick = () => chamar($('btVerificarAtualizacao'), 'atualizacaoVerificar');
-$('btAtualizarAgora').onclick = async () => {
+async function instalarAtualizacao(bt) {
   if (!confirm('Restart TeleDisk now to install the update? The drive is unmounted and mounted again by the new version.')) return;
-  await chamar($('btAtualizarAgora'), 'atualizacaoInstalar');
-};
+  await chamar(bt, 'atualizacaoInstalar');
+}
+$('btAtualizarAgora').onclick = () => instalarAtualizacao($('btAtualizarAgora'));
+$('btInstalarAtualizacao').onclick = () => instalarAtualizacao($('btInstalarAtualizacao'));
 $('btBaixarAtualizacao').onclick = () => api.atualizacaoAbrir();
 
 // ---------- optional encryption ----------

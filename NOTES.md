@@ -29,6 +29,8 @@ The Electron version (0.11.x and older) is on branch `javascript-edition`.
 
 ## History
 
+- **0.13.1 beta**: Settings › Updates has a **Restart and update** button (before, it was only in the banner on the Drive screen).
+
 - **0.13.0 beta**: **Sync** and **folders = private channels** ported from the JavaScript edition (`core/src/sync.rs`,
   `core/src/pastas.rs`; same `meta.sync` / `meta.pastas` format). Moving or copying files into another folder forwards their
   messages to that folder's channel (`messages.forwardMessages` with `drop_author`, ids matched by `random_id`), then the
