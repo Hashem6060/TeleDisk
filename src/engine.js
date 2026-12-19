@@ -89,6 +89,7 @@ class Engine {
       apiPropria: !!(this.config.apiId && this.config.apiHash),
       phone: this._phone || '',
       qr: this.qr,
+      dicaSenha: this.status === 'aguardando-senha' ? this.dicaSenha || '' : '',
       channel: this.config.channel ? { title: this.config.channel.title } : null,
       mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
       letter: this.config.letter || 'T',
@@ -251,7 +252,7 @@ class Engine {
         this._emit();
       }, cancel);
       this.qr = null;
-      if (r.needPassword) { this.status = 'aguardando-senha'; this._emit(); return r; }
+      if (r.needPassword) { await this._pedirSenha(); return r; }
       await this._afterLogin();
       return r;
     } catch (e) {
@@ -334,9 +335,26 @@ class Engine {
 
   async signIn(code) {
     const r = await this.tg.signIn(code);
-    if (r.needPassword) { this.status = 'aguardando-senha'; this._emit(); return r; }
+    if (r.needPassword) { await this._pedirSenha(); return r; }
     await this._afterLogin();
     return r;
+  }
+
+  /** Shows the password step, with the hint the user set in Telegram (if any). */
+  async _pedirSenha() {
+    this.dicaSenha = '';
+    try { this.dicaSenha = String(await comTempo(this.tg.passwordHint(), 15000)).slice(0, 200); } catch {}
+    this.status = 'aguardando-senha';
+    this._emit();
+  }
+
+  /** Back from the code or password step to the start of the login. */
+  voltarLogin() {
+    if (!['aguardando-codigo', 'aguardando-senha'].includes(this.status)) return;
+    this.status = 'desconectado';
+    this.dicaSenha = '';
+    if (this.tg) this.tg.disconnect();
+    this._emit();
   }
 
   async checkPassword(pw) {

@@ -165,6 +165,12 @@ class TelegramStorage {
     }
   }
 
+  /** The hint the user set for the two-step verification password ('' if none). */
+  async passwordHint() {
+    const pwd = await this.client.invoke(new Api.account.GetPassword());
+    return pwd.hint || '';
+  }
+
   async checkPassword(password) {
     const pwd = await this.client.invoke(new Api.account.GetPassword());
     const srp = await computeCheck(pwd, password);

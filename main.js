@@ -297,6 +297,12 @@ const wrap = (fn) => async (_e, ...args) => {
 };
 function traduz(e) {
   const m = e.errorMessage || e.message || String(e);
+  // GramJS FloodWaitError: errorMessage is just 'FLOOD', the wait is in e.seconds
+  if (m === 'FLOOD' || /FLOOD_WAIT/.test(m)) {
+    const s = Number(e.seconds) || 0;
+    const quando = s >= 3600 ? `about ${Math.ceil(s / 3600)} hour(s)` : s >= 60 ? `about ${Math.ceil(s / 60)} minute(s)` : s > 0 ? `${s} seconds` : 'a few minutes';
+    return `Too many attempts: Telegram blocked new tries for ${quando}. Wait, then try again.`;
+  }
   const map = {
     PHONE_NUMBER_INVALID: 'Invalid phone number. Include the country code, e.g. +1 555 000 0000',
     PHONE_CODE_INVALID: 'Wrong code.',
@@ -317,6 +323,7 @@ ipcMain.handle('senha', wrap((pw) => engine.checkPassword(pw)));
 ipcMain.handle('qrIniciar', wrap(() => { engine.startQr().catch((e) => send('erro', traduz(e))); return true; }));
 ipcMain.handle('qrCancelar', wrap(() => engine.cancelQr()));
 ipcMain.handle('pararReconexao', wrap(() => engine.pararReconexao()));
+ipcMain.handle('voltarLogin', wrap(() => engine.voltarLogin()));
 ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));

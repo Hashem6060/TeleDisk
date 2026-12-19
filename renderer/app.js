@@ -64,6 +64,8 @@ function render(s) {
     $('passoTel').classList.toggle('oculto', !(inicio && aba === 'tel'));
     $('passoCod').classList.toggle('oculto', s.status !== 'aguardando-codigo');
     $('passoSenha').classList.toggle('oculto', s.status !== 'aguardando-senha');
+    $('dicaSenha').textContent = s.dicaSenha ? `Your password hint: ${s.dicaSenha}` : '';
+    $('dicaSenha').classList.toggle('oculto', !s.dicaSenha);
     document.querySelectorAll('.aba').forEach((x) => x.classList.toggle('ativo', x.dataset.aba === aba));
     if (s.qr) { $('qrImg').src = s.qr.dataUrl; $('qrCarregando').classList.add('oculto'); }
     else { $('qrImg').removeAttribute('src'); $('qrCarregando').classList.remove('oculto'); }
@@ -197,7 +199,11 @@ $('btCodigo').onclick = async () => {
   const r = await chamar($('btCodigo'), 'enviarCodigo', $('tel').value);
   if (r) { $('dicaCod').textContent = r.viaApp ? 'The code arrived in the Telegram app (chat "Telegram").' : 'The code was sent by SMS.'; setTimeout(() => $('cod').focus(), 50); }
 };
-$('btVoltarTel').onclick = () => { aba = 'tel'; render({ ...estado, status: 'desconectado' }); };
+$('btVoltarTel').onclick = () => { aba = 'tel'; api.voltarLogin(); render({ ...estado, status: 'desconectado' }); };
+$('btVoltarSenha').onclick = () => { qrPedido = false; $('senha').value = ''; api.voltarLogin(); render({ ...estado, status: 'desconectado' }); };
+for (const ev of ['keydown', 'keyup']) {
+  $('senha').addEventListener(ev, (e) => { if (e.getModifierState) $('capsSenha').classList.toggle('oculto', !e.getModifierState('CapsLock')); });
+}
 $('btEntrar').onclick = async () => {
   const r = await chamar($('btEntrar'), 'entrar', $('cod').value);
   if (r && !r.needPassword) toast('Connected! Mounting the drive...');

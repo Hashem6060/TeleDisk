@@ -43,6 +43,7 @@ input:focus, select:focus { border-color: var(--destaque); box-shadow: 0 0 0 3px
 .chave { flex-direction: row; align-items: center; gap: 10px; color: var(--texto); font-size: 14px; }
 .chave input { width: 18px; height: 18px; accent-color: var(--destaque); }
 .dica { color: var(--suave); font-size: 12px; margin: 0; }
+.dica.caps { color: var(--amarelo); }
 .acoes { display: flex; gap: 10px; flex-wrap: wrap; }
 button.prim, button.sec, button.perigo { border: 0; border-radius: 10px; padding: 10px 18px; font: 600 14px "Segoe UI", sans-serif; cursor: pointer; transition: .15s; }
 button.prim { background: #fff; color: #000; }
