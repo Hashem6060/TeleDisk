@@ -29,6 +29,14 @@ The Electron version (0.11.x and older) is on branch `javascript-edition`.
 
 ## History
 
+- **0.13.0 beta**: **Sync** and **folders = private channels** ported from the JavaScript edition (`core/src/sync.rs`,
+  `core/src/pastas.rs`; same `meta.sync` / `meta.pastas` format). Moving or copying files into another folder forwards their
+  messages to that folder's channel (`messages.forwardMessages` with `drop_author`, ids matched by `random_id`), then the
+  old messages are deleted only if they were TeleDisk's own and no file uses them. The WebDAV server reports new/moved/copied
+  folders through `Ganchos::pasta_pendente` (8 s debounce); the full cycle (new channels, posts made in the channels, deletions)
+  runs every 2 minutes and on "Sync now". Live test: `TELEDISK_DADOS=<data folder with a login> cargo test -p teledisk-core --lib vivo -- --ignored`
+  (uses two temporary channels and deletes them).
+
 - **0.12.0 beta**: **rewritten in Rust with Tauri**; runs on Windows, Linux and macOS. ~8 MB program, ~30 MB of memory in the
   tray. Same channel, index, backup and encryption formats as 0.11. New: Linux (FUSE folder) and macOS (NFS folder) mounts,
   secrets sealed with a key in the OS keychain, a clear message when the TeleDisk channel was deleted or left. Not ported yet:

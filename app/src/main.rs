@@ -106,7 +106,10 @@ async fn despachar(app: &AppHandle, a: &App, nome: &str, args: &[Value]) -> anyh
         }
         "backup" => e.backup().await.map(|_| Value::Bool(true)),
         "buscarMudancas" => e.buscar_mudancas().await.map(Value::Bool),
-        "conversas" | "salvarSync" | "sincronizar" | "reativarPasta" => anyhow::bail!("Chat sync is not in this version of TeleDisk yet."),
+        "conversas" => e.conversas().await,
+        "salvarSync" => Ok(e.salvar_sync(args.first().unwrap_or(&Value::Null))),
+        "sincronizar" => Ok(Value::Bool(e.sincronizar())),
+        "reativarPasta" => e.reativar_pasta(&arg_str(args, 0)),
         "sair" => e.sair().await.map(|_| Value::Null),
         "abrirLink" => {
             app.opener().open_url(REPO_URL, None::<&str>)?;

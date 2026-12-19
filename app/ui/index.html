@@ -136,9 +136,8 @@
 
   <section id="telaSync" class="tela oculto">
     <h1>Sync</h1>
-    <div class="aviso">Importing files from your chats and "folders = private channels" are not in this version yet. Files they created with the other TeleDisk version still show and open normally.</div>
-    <p class="sub so-electron">Brings the files you already have on Telegram into the drive, organized in folders. Nothing is re-uploaded and no extra space is used.</p>
-    <div class="cartao so-electron">
+    <p class="sub">Brings the files you already have on Telegram into the drive, organized in folders. Nothing is re-uploaded and no extra space is used.</p>
+    <div class="cartao">
       <h2>How it looks in the drive</h2>
       <p class="dica caminho">TeleDisk\Telegram\<b>Chat name</b>\Photos · Videos · Music · Documents · Programs · Archives · Other</p>
       <p class="dica">Deleting a file from that folder only removes it from the drive: the original message stays on Telegram. Stickers, GIFs, voice messages and round videos are left out.</p>
@@ -160,13 +159,14 @@
       <div class="acoes"><button class="sec" id="btSalvarAgenda">Save schedule</button></div>
       <p class="dica" id="syncProxima"></p>
     </div>
-    <div class="cartao so-electron">
+    <div class="cartao">
       <h2>Folders = private channels</h2>
       <p class="dica">Every folder you create in the drive (outside the Telegram folder) becomes a <b>private channel</b> with the same name, and its files are stored there. Every private channel you create on Telegram, even from your phone, becomes a folder here. What you upload to the channel shows up in the folder, and what you delete in the channel disappears from the folder. Renaming the folder renames the channel.</p>
+      <p class="dica"><b>Moving or copying files between folders is instant:</b> TeleDisk forwards the messages to the other folder's channel on Telegram. Nothing is downloaded or uploaded again, even for big files (it takes a few seconds in the background).</p>
       <p class="dica">Deleting a whole folder only removes it from the drive: the channel stays on Telegram with everything in it, and you can bring it back here.</p>
       <div class="convs" id="listaPastas"><p class="vazio">No folders yet. Create a folder in the drive or a private channel on Telegram.</p></div>
     </div>
-    <div class="cartao so-electron">
+    <div class="cartao">
       <h2>Chats to sync</h2>
       <p class="dica">Check where to bring files from (they go into the Telegram folder). Your private channels don't appear here because they already became folders.</p>
       <div class="linha">

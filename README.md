@@ -90,14 +90,15 @@ Premium). TeleDisk splits larger files into parts automatically, so for you it i
 - **Direct upload, nothing on your disk:** files go straight to Telegram while you copy them, with no temporary copy. Or turn on **With disk cache** for fast copies and in-place editing.
 - **Optional encryption:** every file is encrypted on your computer (AES-256) before it goes to Telegram, with your own password. Note: file *contents* are encrypted; file and folder names in the index are not.
 - **Files of any size:** split into parts of up to 1.9 GB without you noticing.
-- **Move, rename and copy without re-uploading:** only the index changes.
+- **Move, rename and copy without re-uploading:** only the index changes. Between folders, the file is **forwarded** on Telegram to the other folder's channel: instant, nothing is downloaded or uploaded again.
+- **Folders = private channels:** every folder you create in the drive becomes a private channel, and every private channel you create (even from your phone) becomes a folder. It works both ways, including renaming. Deleting a folder only takes it out of the drive; the channel stays.
+- **Sync what is already on Telegram:** brings files from Saved Messages, groups and channels into `\Telegram\<chat>\Photos, Videos, Music, Documents, Programs, Archives, Other`, using no extra space (the drive points to the original messages, and deleting in the drive never deletes them). On demand or on a schedule (every 5 minutes up to once a day, or daily at a set time).
 - **Multiple computers:** sign in with the same account on another computer and the drive looks the same; changes are merged so one computer never overwrites the other's work.
 - **Small and light:** an ~8 MB program that uses about 30 MB of memory while it sits in the tray.
 - **System tray:** closing the window keeps the drive mounted. Start with the computer is optional.
 - **Log file** (`app.log` in the data folder) for diagnostics.
 
-Not in this version yet (they are in the JavaScript edition): chat import ("Sync" from Saved Messages, groups and channels),
-new folders becoming private channels (existing ones still show and open), thumbnail preloading and the loading cache.
+Not in this version yet (they are in the JavaScript edition): thumbnail preloading and the loading cache.
 
 ## Rust version vs JavaScript edition
 
@@ -108,7 +109,8 @@ new folders becoming private channels (existing ones still show and open), thumb
 | Memory in the tray | ~450 MB (measured once) | ~30 MB |
 | Memory with the window open | (same) | ~340 MB (mostly the system's WebView) |
 | Self-update | Windows | Windows (installed and portable); Linux/macOS: notice + link |
-| Chat sync, folders = channels, thumbnails | yes | not yet |
+| Chat sync, folders = channels | yes | yes |
+| Thumbnail preloading, loading cache | yes | not yet |
 
 Both read and write the same formats (index, pinned backup, 3-way merge, encryption), checked by tests in
 `core/tests/js_compat.rs` against output of the JavaScript code. Their data folders are separate, so both can be installed side by side
@@ -209,6 +211,7 @@ cd app && npx @tauri-apps/cli@2 build          # installers (nsis / deb / AppIma
 | `core/src/index.rs`, `core/src/merge.rs` | the folder and file index; the 3-way merge between computers |
 | `core/src/mount.rs` | mounting with rclone (WinFsp / FUSE / NFS, or `net use` on Windows) |
 | `core/src/cifra.rs` | optional file encryption (password-protected key vault, AES-256) |
+| `core/src/pastas.rs`, `core/src/sync.rs` | folders = private channels (forwarding between folders); chat import (Sync) |
 | `core/tests/` | tests (`cargo test -p teledisk-core`) |
 | `app/` (`teledisk`) | the Tauri app: window, tray, autostart; `app/ui/` is the interface (HTML, CSS, JS) |
 | `app/src/atualizador.rs` | automatic updates from GitHub Releases |

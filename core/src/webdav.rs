@@ -38,6 +38,9 @@ pub trait Ganchos: Send + Sync {
     fn atividade(&self);
     /// Key for new uploads when encryption is on.
     fn chave_cifra(&self) -> Option<crate::cifra::Key>;
+    /// Something new is in this root folder (created, moved or copied in, or uploaded before it had a
+    /// channel): its channel is created and files are forwarded into it shortly after.
+    fn pasta_pendente(&self, _p: &str) {}
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -577,6 +580,9 @@ impl DriveServer {
             Err(e) => return falha(e),
         };
         self.ganchos.mudou();
+        if chat.is_none() {
+            self.ganchos.pasta_pendente(p);
+        }
         let seg = inicio.elapsed().as_secs_f64().max(0.1);
         self.ganchos.log(format!(
             "Uploaded to Telegram: {p} ({:.1} MB in {} s{})",
@@ -703,6 +709,7 @@ impl DriveServer {
         match r {
             Ok(()) => {
                 self.ganchos.mudou();
+                self.ganchos.pasta_pendente(p);
                 vazio(StatusCode::CREATED)
             }
             Err(e) => falha(e),
@@ -774,6 +781,7 @@ impl DriveServer {
                     self.ao_mover(p, &dest_path);
                 }
                 self.ganchos.mudou();
+                self.ganchos.pasta_pendente(&dest_path);
                 self.apagar_orfas_depois(removed, None);
                 vazio(if existia { StatusCode::NO_CONTENT } else { StatusCode::CREATED })
             }

@@ -523,6 +523,15 @@ impl IndexStore {
     pub fn files(&self) -> impl Iterator<Item = &Node> {
         self.nodes.values().filter(|n| !n.is_dir())
     }
+
+    /// Replaces part `i` of the file at `p` (a file moved to another channel). Returns the old part.
+    pub fn trocar_parte(&mut self, p: &str, i: usize, nova: Part) -> Option<Part> {
+        let n = self.nodes.get_mut(&key_of(p))?;
+        let parts = n.parts.as_mut()?;
+        let velha = std::mem::replace(parts.get_mut(i)?, nova);
+        self.changed();
+        Some(velha)
+    }
 }
 
 /// Writes a file through a temp file + rename, so a crash never leaves half a file.

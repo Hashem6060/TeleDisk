@@ -3,7 +3,9 @@
 
 use crate::cifra;
 use crate::cofre_local::CofreLocal;
-use crate::index::{now_ms, IndexJson, IndexStore};
+use crate::index::{now_ms, IndexJson, IndexStore, Part};
+use crate::pastas::{Ctx, Pastas};
+use std::sync::atomic::{AtomicBool, Ordering};
 use crate::mount::{self, Mounter, Opcoes as OpcoesMontagem};
 use crate::sessao::Sessao;
 use crate::tg::{Canal, Passo, Tg, Usuario};
@@ -50,6 +52,15 @@ pub struct Config {
     pub auto_mount: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_start: Option<bool>,
+    /// Sync schedule: on/off, "intervalo" (every N minutes) or "horario" (daily at HH:MM)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_auto: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_modo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_intervalo_min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_horario: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -143,6 +154,15 @@ pub struct Engine {
     eu: Mutex<Weak<Engine>>,
     pub versao: String,
     canal_perdido: std::sync::atomic::AtomicBool,
+    /// folders = channels
+    pastas: Pastas,
+    pastas_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Sync of chats: running, progress, stop request, schedule bookkeeping
+    sync_rodando: AtomicBool,
+    sync_prog: Mutex<Option<Value>>,
+    parando: AtomicBool,
+    inicio_timers: Mutex<i64>,
+    ultima_auto: Mutex<i64>,
     pub log_externo: Mutex<Option<LogFn>>,
 }
 
@@ -172,6 +192,11 @@ impl Ganchos for GanchosEngine {
         let tg = e.tg.lock().unwrap().clone()?;
         let k = *tg.chave.lock().unwrap();
         k
+    }
+    fn pasta_pendente(&self, p: &str) {
+        if let Some(e) = self.0.upgrade() {
+            e.pasta_pendente(p);
+        }
     }
 }
 
@@ -214,6 +239,13 @@ impl Engine {
                 eu: Mutex::new(w.clone()),
                 versao: versao.to_string(),
                 canal_perdido: std::sync::atomic::AtomicBool::new(false),
+                pastas: Pastas::default(),
+                pastas_timer: Mutex::new(None),
+                sync_rodando: AtomicBool::new(false),
+                sync_prog: Mutex::new(None),
+                parando: AtomicBool::new(false),
+                inicio_timers: Mutex::new(0),
+                ultima_auto: Mutex::new(0),
                 log_externo: Mutex::new(None),
             }
         });
@@ -334,6 +366,7 @@ impl Engine {
 
     // ---------- State for the window ----------
     pub fn state(&self) -> Value {
+        let sync = self.sync_info();
         let stats = self.index.lock().unwrap().stats();
         let cifra = self.cifra_info();
         let atividade: Vec<Value> = self
@@ -375,7 +408,7 @@ impl Engine {
             "atualizacao": Value::Null,
             "versao": self.versao,
             "dataDir": self.data_dir,
-            "sync": { "rodando": false, "marcadas": 0, "auto": false, "ultimaBusca": st.ultima_busca, "modo": "intervalo", "intervaloMin": 15, "horario": "03:00", "pastas": [] },
+            "sync": sync,
             "previas": Value::Null,
             "miniaturas": { "ligado": false },
             "nativo": "rust",
@@ -835,6 +868,8 @@ impl Engine {
 
     fn iniciar_timers(&self) {
         self.parar_timers();
+        self.parando.store(false, Ordering::SeqCst);
+        *self.inicio_timers.lock().unwrap() = now_ms();
         let e = self.eu();
         // every minute: the quick check (pinned message); a full search every 5 minutes in case a pin failed
         let h = tokio::spawn(async move {
@@ -862,9 +897,306 @@ impl Engine {
             }
         });
         self.timers.lock().unwrap().push(h);
+        // automatic Sync: every N minutes or daily at a set time (Sync > Schedule)
+        let e = self.eu();
+        let h = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(21)).await;
+            loop {
+                let prox = e.proxima_sync();
+                if prox.is_some_and(|p| now_ms() >= p) && !e.sync_rodando.load(Ordering::SeqCst) && e.marcadas() > 0 {
+                    *e.ultima_auto.lock().unwrap() = now_ms();
+                    e.sincronizar();
+                }
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+        self.timers.lock().unwrap().push(h);
+        // folders = channels: new channels, files posted in them, new folders
+        let e = self.eu();
+        let h = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            loop {
+                if !e.sync_rodando.load(Ordering::SeqCst) {
+                    if let Err(x) = e.ciclo_pastas(false).await {
+                        e.log(format!("Folders: {}", traduz(&x)));
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(120)).await;
+            }
+        });
+        self.timers.lock().unwrap().push(h);
+    }
+
+    // ---------- Folders = private channels ----------
+    /// Deletes (later, batched) the messages no file uses anymore; only TeleDisk's own.
+    fn orfas(&self, partes: Vec<Part>) {
+        if partes.is_empty() {
+            return;
+        }
+        if let Some(s) = self.server.lock().unwrap().clone() {
+            s.apagar_orfas_depois(partes, None);
+        }
+    }
+
+    /// Runs folder work with the engine's pieces (one at a time, like the index checks); saves and
+    /// backs up the index if it changed.
+    async fn com_pastas(&self, completo: Option<bool>) -> Result<()> {
+        let tg = self.tg()?;
+        if tg.canal().is_none() {
+            bail!("Connect to Telegram first.");
+        }
+        let _f = self.fila.lock().await;
+        let antes = self.index.lock().unwrap().versao;
+        let log = |l: String| self.log(l);
+        let orfas = |v: Vec<Part>| self.orfas(v);
+        let c = Ctx { tg: &tg, index: &self.index, log: &log, orfas: &orfas };
+        let pa = &self.pastas;
+        let r = async {
+            pa.processar_pendentes(&c).await?;
+            // None: only the pending folders; Some: the whole cycle
+            if let Some(completo) = completo {
+                pa.detectar(&c).await?;
+                pa.importar(&c).await?;
+                if completo {
+                    pa.verificar_apagados(&c).await?;
+                }
+            }
+            Ok(())
+        }
+        .await;
+        if self.index.lock().unwrap().versao != antes {
+            self.index_mudou();
+        } else {
+            self.emit();
+        }
+        r
+    }
+
+    /// A root folder got something new: create its channel / forward files into it in ~8 s.
+    pub fn pasta_pendente(&self, p: &str) {
+        if !self.pastas.adicionar(p) {
+            return;
+        }
+        let mut t = self.pastas_timer.lock().unwrap();
+        if let Some(h) = t.take() {
+            h.abort();
+        }
+        let e = self.eu();
+        *t = Some(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            e.pastas_timer.lock().unwrap().take();
+            if let Err(x) = e.com_pastas(None).await {
+                e.log(format!("Folders: {}", traduz(&x)));
+            }
+        }));
+    }
+
+    /// Creates channels for new folders, finds new channels, brings in what was posted in them;
+    /// `completo` also removes files deleted in the channels.
+    pub async fn ciclo_pastas(&self, completo: bool) -> Result<()> {
+        {
+            // older indexes: folders that already existed also get a channel (once)
+            let mut ix = self.index.lock().unwrap();
+            if ix.meta.get("pastasMigradas").and_then(|v| v.as_bool()) != Some(true) {
+                let tops: Vec<String> = ix.list("/").iter().filter(|n| n.is_dir()).map(|n| n.path.clone()).collect();
+                for t in tops {
+                    self.pastas.adicionar(&t);
+                }
+                ix.meta.insert("pastasMigradas".into(), Value::Bool(true));
+                ix.changed();
+            }
+        }
+        self.com_pastas(Some(completo)).await
+    }
+
+    pub fn reativar_pasta(&self, chave: &str) -> Result<Value> {
+        let e = crate::pastas::reativar(&mut self.index.lock().unwrap(), chave)?;
+        self.index_mudou();
+        self.log(format!("Folder {} is back in the drive (channel \"{}\").", e["path"].as_str().unwrap_or(""), e["title"].as_str().unwrap_or("")));
+        let me = self.eu();
+        tokio::spawn(async move {
+            let _ = me.ciclo_pastas(false).await;
+        });
+        Ok(self.sync_info())
+    }
+
+    // ---------- Sync with Telegram chats ----------
+    fn marcadas(&self) -> usize {
+        crate::sync::chats(&self.index.lock().unwrap()).values().filter(|c| c["on"].as_bool() == Some(true)).count()
+    }
+
+    fn intervalo_sync(&self) -> i64 {
+        self.config.lock().unwrap().sync_intervalo_min.unwrap_or(15).clamp(5, 24 * 60) as i64
+    }
+
+    /// When the next automatic Sync runs (ms), or None if it is off.
+    fn proxima_sync(&self) -> Option<i64> {
+        let c = self.config.lock().unwrap().clone();
+        if c.sync_auto == Some(false) {
+            return None;
+        }
+        let ultimo_idx = self.index.lock().unwrap().meta.get("sync").and_then(|s| s.get("ultimo")).and_then(|v| v.as_i64()).unwrap_or(0);
+        let ua = *self.ultima_auto.lock().unwrap();
+        let ultimo = if ua > 0 { ua } else { ultimo_idx };
+        if c.sync_modo.as_deref() == Some("horario") {
+            use chrono::{Local, NaiveTime, TimeZone};
+            let hm = c.sync_horario.clone().unwrap_or_else(|| "03:00".into());
+            let t = NaiveTime::parse_from_str(&hm, "%H:%M").unwrap_or(NaiveTime::from_hms_opt(3, 0, 0).unwrap());
+            let hoje = Local::now().date_naive().and_time(t);
+            let mut alvo = Local.from_local_datetime(&hoje).earliest().map(|d| d.timestamp_millis()).unwrap_or(0);
+            if ultimo >= alvo || now_ms() - alvo > 6 * 3600 * 1000 {
+                alvo += 24 * 3600 * 1000; // already done today (or very late): tomorrow
+            }
+            return Some(alvo);
+        }
+        let inicio = *self.inicio_timers.lock().unwrap();
+        Some((ultimo + self.intervalo_sync() * 60 * 1000).max(if inicio > 0 { inicio + 20 * 1000 } else { 0 }))
+    }
+
+    pub fn sync_info(&self) -> Value {
+        let (chats, ultimo, pastas) = {
+            let ix = self.index.lock().unwrap();
+            (crate::sync::chats(&ix), ix.meta.get("sync").and_then(|s| s.get("ultimo")).cloned().unwrap_or(Value::Null), crate::pastas::lista(&ix))
+        };
+        let c = self.config.lock().unwrap().clone();
+        let ultima_busca = self.st.lock().unwrap().ultima_busca;
+        json!({
+            "rodando": self.sync_rodando.load(Ordering::SeqCst),
+            "progresso": self.sync_prog.lock().unwrap().clone(),
+            "ultimo": ultimo,
+            "marcadas": chats.values().filter(|c| c["on"].as_bool() == Some(true)).count(),
+            "auto": c.sync_auto != Some(false),
+            "ultimaBusca": ultima_busca,
+            "modo": if c.sync_modo.as_deref() == Some("horario") { "horario" } else { "intervalo" },
+            "intervaloMin": self.intervalo_sync(),
+            "horario": c.sync_horario.clone().unwrap_or_else(|| "03:00".into()),
+            "proxima": self.proxima_sync(),
+            "pastas": pastas,
+        })
+    }
+
+    /// The chats that can be synced (folder channels and your own private channels are not listed:
+    /// they are folders already).
+    pub async fn conversas(&self) -> Result<Value> {
+        let tg = self.tg()?;
+        let lista = tg.listar_conversas().await?;
+        let (salvas, pasta_ids) = {
+            let ix = self.index.lock().unwrap();
+            let s = ix.meta.get("sync").and_then(|s| s.get("chats")).and_then(|c| c.as_object()).cloned();
+            let ids: std::collections::HashSet<String> = crate::pastas::mapa(&ix).values().filter_map(|e| e.get("ref").and_then(|r| r.get("id")).map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect();
+            (s, ids)
+        };
+        let mut out = Vec::new();
+        for c in lista {
+            if c.r.kind == "channel" && (c.r.id.as_ref().is_some_and(|i| pasta_ids.contains(i)) || (c.kind == "canal" && c.criador && c.privado)) {
+                continue;
+            }
+            let s = salvas.as_ref().and_then(|m| m.get(&c.key));
+            // first time: Saved Messages + what is yours
+            let on = match s {
+                Some(s) => s["on"].as_bool() == Some(true),
+                None => salvas.is_none() && (c.kind == "salvas" || c.criador),
+            };
+            let mut v = serde_json::to_value(&c)?;
+            v["on"] = json!(on);
+            v["jaSincronizada"] = json!(s.is_some_and(|s| s["lastId"].as_i64().unwrap_or(0) > 0));
+            out.push(v);
+        }
+        Ok(Value::Array(out))
+    }
+
+    pub fn salvar_sync(&self, o: &Value) -> Value {
+        {
+            let mut c = self.config.lock().unwrap();
+            if let Some(m) = o.get("modo").and_then(|v| v.as_str()) {
+                c.sync_modo = Some(if m == "horario" { "horario" } else { "intervalo" }.into());
+            }
+            if let Some(n) = o.get("intervaloMin").and_then(|v| v.as_f64()) {
+                c.sync_intervalo_min = Some((n as u32).clamp(5, 24 * 60));
+            }
+            if let Some(h) = o.get("horario").and_then(|v| v.as_str()) {
+                if let Ok(t) = chrono::NaiveTime::parse_from_str(h, "%H:%M") {
+                    c.sync_horario = Some(t.format("%H:%M").to_string());
+                }
+            }
+            if let Some(a) = o.get("auto").and_then(|v| v.as_bool()) {
+                c.sync_auto = Some(a);
+            }
+        }
+        self.save_config();
+        {
+            let mut ix = self.index.lock().unwrap();
+            let antigos = crate::sync::chats(&ix);
+            for c in o.get("conversas").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+                let Some(key) = c["key"].as_str() else { continue };
+                let on = c["on"].as_bool() == Some(true);
+                let old = antigos.get(key);
+                if old.is_some_and(|x| (x["on"].as_bool() == Some(true)) == on && x["title"] == c["title"]) || (old.is_none() && !on) {
+                    continue;
+                }
+                let mut v = old.cloned().unwrap_or_else(|| json!({}));
+                for k in ["key", "title", "kind", "ref"] {
+                    v[k] = c[k].clone();
+                }
+                v["on"] = json!(on);
+                v["at"] = json!(now_ms());
+                crate::sync::gravar_chat(&mut ix, key, v);
+            }
+            ix.changed();
+        }
+        self.index_mudou();
+        self.sync_info()
+    }
+
+    /// Brings the new files of the selected chats into the drive (in the background).
+    pub fn sincronizar(&self) -> bool {
+        if self.sync_rodando.swap(true, Ordering::SeqCst) {
+            return true;
+        }
+        let e = self.eu();
+        tokio::spawn(async move {
+            e.emit();
+            if let Err(x) = e.buscar_mudancas().await {
+                e.log(format!("Could not check for changes: {}", traduz(&x)));
+            }
+            if let Err(x) = e.ciclo_pastas(true).await {
+                e.log(format!("Folders: {}", traduz(&x)));
+            }
+            let sel: Vec<Value> = crate::sync::chats(&e.index.lock().unwrap()).into_values().filter(|c| c["on"].as_bool() == Some(true)).collect();
+            if !sel.is_empty() {
+                e.log(format!("Syncing {} chat(s)...", sel.len()));
+                if let Ok(tg) = e.tg() {
+                    let _f = e.fila.lock().await;
+                    let log = |l: String| e.log(l);
+                    let prog = |p: Option<crate::sync::Progresso>| {
+                        *e.sync_prog.lock().unwrap() = p.map(|p| json!({ "conversa": p.conversa, "novos": p.novos, "vistos": p.vistos }));
+                        e.emit();
+                    };
+                    let parar = || e.parando.load(Ordering::SeqCst);
+                    match crate::sync::importar_conversas(&tg, &e.index, sel, &log, &prog, &parar).await {
+                        Ok(n) => e.log(format!("Sync finished: {n} new file(s) in the drive (Telegram folder).")),
+                        Err(x) => e.log(format!("Sync failed: {}", traduz(&x))),
+                    }
+                }
+            }
+            {
+                let mut ix = e.index.lock().unwrap();
+                let s = ix.meta.entry("sync").or_insert_with(|| json!({}));
+                if s.is_object() {
+                    s["ultimo"] = json!(now_ms());
+                }
+                ix.changed();
+            }
+            e.index_mudou();
+            *e.sync_prog.lock().unwrap() = None;
+            e.sync_rodando.store(false, Ordering::SeqCst);
+            e.emit();
+        });
+        true
     }
 
     fn parar_timers(&self) {
+        self.parando.store(true, Ordering::SeqCst);
         for h in self.timers.lock().unwrap().drain(..) {
             h.abort();
         }
@@ -1043,5 +1375,86 @@ mod tests {
         let e = anyhow!("request error: rpc error 420: FLOOD_WAIT (value: 1500)");
         assert!(traduz(&e).contains("about 25 minute(s)"));
         assert_eq!(traduz(&anyhow!("rpc error 400: PASSWORD_HASH_INVALID")), "Wrong two-step verification password.");
+    }
+}
+
+#[cfg(test)]
+mod vivo {
+    use super::*;
+    use crate::index::ChatRef;
+
+    /// Live test on a real account: TELEDISK_DADOS = a data folder with a saved login.
+    /// Reads the chat list (read-only), then forwards a file between two temporary channels (deleted
+    /// at the end) through the folder code, and checks the index points to a readable copy.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn encaminhar_entre_pastas() {
+        let Ok(dir) = std::env::var("TELEDISK_DADOS") else { return };
+        let e = Engine::new(PathBuf::from(dir), PathBuf::from("rclone"), "teste").unwrap();
+        e.config.lock().unwrap().auto_mount = Some(false);
+        assert!(e.resume().await, "no saved login");
+        e.parar_timers();
+        let tg = e.tg().unwrap();
+
+        let conv = tg.listar_conversas().await.unwrap();
+        let n = |k: &str| conv.iter().filter(|c| c.kind == k).count();
+        println!("chats: {} (groups {}, channels {})", conv.len(), n("grupo"), n("canal"));
+        println!("your private channels (become folders): {}", tg.meus_canais().await.unwrap().len());
+        let eu = ChatRef { kind: "self".into(), id: None, hash: None, extra: Default::default() };
+        let salvas = tg.varrer_midia(&eu, 0, &|| false).await.unwrap();
+        println!("Saved Messages: {} files", salvas.iter().filter(|m| m.info.is_some()).count());
+
+        let a = tg.criar_canal("TeleDisk test A (temporary)").await.unwrap();
+        let b = tg.criar_canal("TeleDisk test B (temporary)").await.unwrap();
+        let r: Result<()> = async {
+            let dados: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect();
+            let len = dados.len() as u64;
+            let mut env = tg.novo_envio("teste.bin", Some(len), Some(a.clone()), None);
+            env.escrever(bytes::Bytes::from(dados.clone())).await?;
+            let enviado = env.concluir("📁 /A/teste.bin").await?;
+            // a throwaway index: /B is the folder of channel B, its file still lives in channel A
+            let tmp = tempfile::tempdir()?;
+            let ix = Arc::new(Mutex::new(IndexStore::new(tmp.path().join("index.json"))));
+            {
+                let mut i = ix.lock().unwrap();
+                i.mkdirp("/B").unwrap();
+                let parte = Part { msg_id: enviado.msg_id, size: len as i64, chat: Some(a.clone()), dono: Some(true), thumb: None, cx: None, extra: Default::default() };
+                i.put_file("/B/teste.bin", len, vec![parte], None).unwrap();
+                i.meta.insert("pastas".into(), json!({ "/b": { "path": "/B", "title": "B", "ref": b, "lastId": 0, "at": now_ms() } }));
+            }
+            let orfas = Mutex::new(Vec::<Part>::new());
+            let log = |l: String| println!("{l}");
+            let guardar = |v: Vec<Part>| orfas.lock().unwrap().extend(v);
+            let c = Ctx { tg: &tg, index: &ix, log: &log, orfas: &guardar };
+            let pa = Pastas::default();
+            pa.adicionar("/B/teste.bin");
+            let t0 = std::time::Instant::now();
+            pa.processar_pendentes(&c).await?;
+            println!("forwarded in {:?}", t0.elapsed());
+            let p = ix.lock().unwrap().get("/B/teste.bin").unwrap().parts()[0].clone();
+            assert_eq!(p.chat.as_ref().and_then(|x| x.id.clone()), b.id, "the file now lives in channel B");
+            assert_eq!(p.dono, Some(true));
+            let velhas = orfas.lock().unwrap().clone();
+            assert!(velhas.iter().any(|x| x.msg_id == enviado.msg_id && x.chat.as_ref().and_then(|c| c.id.clone()) == a.id), "the old message is queued for deletion");
+            assert_eq!(tg.mensagens_existem(&b, &[p.msg_id]).await?, vec![true]);
+            let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+            let tg2 = Arc::clone(&tg);
+            let p2 = p.clone();
+            tokio::spawn(async move { tg2.ler_intervalo(&p2, 0, len - 1, tx).await });
+            let mut lido = Vec::new();
+            while let Some(x) = rx.recv().await {
+                lido.extend_from_slice(&x?);
+            }
+            assert!(lido == dados, "the forwarded copy has the same bytes");
+            println!("ok: {} bytes read back from channel B", lido.len());
+            Ok(())
+        }
+        .await;
+        for ch in [&a, &b] {
+            if let Err(x) = tg.apagar_canal(ch).await {
+                println!("could not delete a test channel: {x}");
+            }
+        }
+        r.unwrap();
     }
 }

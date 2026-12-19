@@ -20,6 +20,8 @@ This is the **Rust version** (about 8 MB instead of ~250 MB, ~30 MB of memory in
 
 **Coming from the Electron version (0.11.x, "JavaScript edition")?** It does not update itself to this version: install this one, sign in again, and it finds the same TeleDisk channel and your files. Uninstall the old one afterwards (your files stay on Telegram).
 
-Not yet in this version: chat import ("Sync"), new folders becoming private channels, thumbnail preloading.
+**New in 0.13:** chat import (**Sync** tab: Saved Messages, groups and channels into `\Telegram\<chat>`), **folders = private channels** (your private channels show up as folders, new folders become channels), and moving or copying files between folders **forwards** them on Telegram: instant, nothing is downloaded or uploaded again.
+
+Not yet in this version: thumbnail preloading and the loading cache.
 
 The programs have no paid code-signing certificate: on Windows click **More info › Run anyway**; on macOS right-click the app › **Open** the first time.

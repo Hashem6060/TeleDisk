@@ -178,7 +178,7 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', asy
   document.querySelectorAll('.nav').forEach((x) => x.classList.toggle('ativo', x === b));
   telaAtual = b.dataset.tela;
   if (telaAtual === 'opcoes') carregarOpcoes();
-  if (telaAtual === 'sync' && !conversas && estado && estado.nativo !== 'rust') carregarConversas();
+  if (telaAtual === 'sync' && !conversas && estado) carregarConversas();
   if (estado) render(estado);
 }));
 

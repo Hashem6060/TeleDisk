@@ -965,3 +965,404 @@ impl Envio {
         Ok(Enviado { msg_id, size: self.recebido, cx: self.cif.map(|c| c.iv) })
     }
 }
+
+// ---------- Chats (Sync) and folders = private channels ----------
+
+/// A chat that can be synced into the drive (Sync tab).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Conversa {
+    pub key: String,
+    pub title: String,
+    /// salvas (Saved Messages) | grupo (group) | canal (channel)
+    pub kind: &'static str,
+    #[serde(rename = "ref")]
+    pub r: ChatRef,
+    pub criador: bool,
+    pub admin: bool,
+    pub privado: bool,
+}
+
+/// Name, size and type of a message's file.
+#[derive(Clone, Debug)]
+pub struct InfoMidia {
+    pub name: String,
+    pub size: i64,
+    pub mime: String,
+    /// photo size type (photos only): which size the drive reads
+    pub thumb: Option<String>,
+}
+
+/// A message with a file (or not: `info` is None for stickers, voice notes, round videos...).
+#[derive(Clone, Debug)]
+pub struct MsgMidia {
+    pub id: i64,
+    pub date: i64,
+    pub caption: String,
+    pub info: Option<InfoMidia>,
+}
+
+pub fn chat_ref(kind: &str, id: i64, hash: Option<i64>) -> ChatRef {
+    ChatRef { kind: kind.into(), id: Some(id.to_string()), hash: hash.map(|h| h.to_string()), extra: Default::default() }
+}
+
+fn data_nome(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d_%H%M%S").to_string())
+        .unwrap_or_else(|| "0000-00-00_000000".into())
+}
+
+fn ext_mime(m: &str) -> &'static str {
+    match m {
+        "video/mp4" => ".mp4",
+        "video/quicktime" => ".mov",
+        "video/x-matroska" => ".mkv",
+        "video/webm" => ".webm",
+        "audio/mpeg" => ".mp3",
+        "audio/ogg" => ".ogg",
+        "audio/mp4" => ".m4a",
+        "audio/x-flac" | "audio/flac" => ".flac",
+        "image/jpeg" => ".jpg",
+        "image/png" => ".png",
+        "image/webp" => ".webp",
+        "application/pdf" => ".pdf",
+        "application/zip" => ".zip",
+        "application/vnd.android.package-archive" => ".apk",
+        _ => "",
+    }
+}
+
+/// Same rules as the JS edition's `infoMidia`: photos and documents count; stickers, GIFs, voice notes
+/// and round videos do not.
+pub fn info_midia(m: &tl::types::Message) -> Option<InfoMidia> {
+    let (id, date) = (m.id, m.date as i64);
+    match m.media.as_ref()? {
+        tl::enums::MessageMedia::Photo(p) => {
+            let tl::enums::Photo::Photo(ph) = p.photo.as_ref()? else { return None };
+            let mut melhor: Option<(String, i64)> = None;
+            for s in &ph.sizes {
+                let (t, tam) = match s {
+                    tl::enums::PhotoSize::Size(x) => (x.r#type.clone(), x.size as i64),
+                    tl::enums::PhotoSize::Progressive(x) => (x.r#type.clone(), x.sizes.iter().copied().max().unwrap_or(0) as i64),
+                    _ => continue,
+                };
+                if melhor.as_ref().is_none_or(|(_, m)| tam >= *m) {
+                    melhor = Some((t, tam));
+                }
+            }
+            let (t, tam) = melhor.filter(|(_, s)| *s > 0)?;
+            Some(InfoMidia { name: format!("photo_{}_{id}.jpg", data_nome(date)), size: tam, mime: "image/jpeg".into(), thumb: Some(t) })
+        }
+        tl::enums::MessageMedia::Document(d) => {
+            let tl::enums::Document::Document(doc) = d.document.as_ref()? else { return None };
+            let (mut nome, mut audio, mut video) = (None, None, None);
+            for a in &doc.attributes {
+                match a {
+                    tl::enums::DocumentAttribute::Sticker(_) | tl::enums::DocumentAttribute::Animated => return None,
+                    tl::enums::DocumentAttribute::Audio(x) => audio = Some(x),
+                    tl::enums::DocumentAttribute::Video(x) => video = Some(x),
+                    tl::enums::DocumentAttribute::Filename(f) => nome = Some(f.file_name.clone()),
+                    _ => {}
+                }
+            }
+            if audio.is_some_and(|a| a.voice) || video.is_some_and(|v| v.round_message) {
+                return None;
+            }
+            let mime = doc.mime_type.clone();
+            if nome.is_none() {
+                if let Some(a) = audio.filter(|a| a.performer.is_some() || a.title.is_some()) {
+                    let n: Vec<&str> = [a.performer.as_deref(), a.title.as_deref()].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+                    let e = ext_mime(&mime);
+                    nome = Some(format!("{}{}", n.join(" - "), if e.is_empty() { ".mp3" } else { e }));
+                }
+            }
+            let nome = nome.unwrap_or_else(|| {
+                let tipo = if video.is_some() { "video" } else if audio.is_some() { "audio" } else { "file" };
+                format!("{tipo}_{}_{id}{}", data_nome(date), ext_mime(&mime))
+            });
+            Some(InfoMidia { name: nome, size: doc.size, mime, thumb: None })
+        }
+        _ => None,
+    }
+}
+
+fn msg_midia(m: &tl::enums::Message) -> Option<MsgMidia> {
+    let tl::enums::Message::Message(mm) = m else { return None };
+    mm.media.as_ref()?;
+    Some(MsgMidia { id: mm.id as i64, date: mm.date as i64, caption: mm.message.clone(), info: info_midia(mm) })
+}
+
+impl Tg {
+    /// Calls Telegram, waiting out flood limits and short network errors.
+    async fn pedir<R: tl::RemoteCall>(&self, r: &R) -> Result<R::Return> {
+        let mut tentativa = 0;
+        loop {
+            match self.client.invoke(r).await {
+                Ok(v) => return Ok(v),
+                Err(e) if tentativa < 5 && (rpc_name(&e).is_some_and(|n| n.starts_with("FLOOD")) || !matches!(e, InvocationError::Rpc(_))) => {
+                    tentativa += 1;
+                    tokio::time::sleep(espera_erro(&e, tentativa)).await;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Every group and channel in the account's chat list (up to 3000 chats).
+    async fn todos_chats(&self) -> Result<Vec<tl::enums::Chat>> {
+        let mut out = Vec::new();
+        let mut d = self.client.iter_dialogs();
+        let mut n = 0;
+        while let Some(x) = d.next().await? {
+            n += 1;
+            if n > 3000 {
+                break;
+            }
+            match x.peer() {
+                grammers_client::peer::Peer::Channel(c) => out.push(tl::enums::Chat::Channel(c.raw.clone())),
+                grammers_client::peer::Peer::Group(g) => out.push(g.raw.clone()),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// Saved Messages + the account's groups and channels (except TeleDisk's own channel).
+    pub async fn listar_conversas(&self) -> Result<Vec<Conversa>> {
+        let meu = self.canal().map(|c| c.id);
+        let mut lista = vec![Conversa { key: "self".into(), title: "Saved Messages".into(), kind: "salvas", r: ChatRef { kind: "self".into(), id: None, hash: None, extra: Default::default() }, criador: true, admin: false, privado: true }];
+        let mut vistos = std::collections::HashSet::new();
+        for c in self.todos_chats().await? {
+            match c {
+                tl::enums::Chat::Channel(e) => {
+                    if e.left || e.min || Some(e.id.to_string()) == meu || !vistos.insert(format!("c{}", e.id)) {
+                        continue;
+                    }
+                    let Some(h) = e.access_hash else { continue };
+                    lista.push(Conversa {
+                        key: format!("c{}", e.id),
+                        title: if e.title.is_empty() { "Untitled".into() } else { e.title.clone() },
+                        kind: if e.megagroup { "grupo" } else { "canal" },
+                        r: chat_ref("channel", e.id, Some(h)),
+                        criador: e.creator,
+                        admin: e.admin_rights.is_some(),
+                        privado: e.username.is_none(),
+                    });
+                }
+                tl::enums::Chat::Chat(e) => {
+                    if e.deactivated || e.left || e.migrated_to.is_some() || !vistos.insert(format!("g{}", e.id)) {
+                        continue;
+                    }
+                    lista.push(Conversa {
+                        key: format!("g{}", e.id),
+                        title: if e.title.is_empty() { "Untitled".into() } else { e.title.clone() },
+                        kind: "grupo",
+                        r: chat_ref("chat", e.id, None),
+                        criador: e.creator,
+                        admin: e.admin_rights.is_some(),
+                        privado: true,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(lista)
+    }
+
+    /// Private channels (not groups) created by you, except TeleDisk's main channel: (ref, title).
+    pub async fn meus_canais(&self) -> Result<Vec<(ChatRef, String)>> {
+        let meu = self.canal().map(|c| c.id);
+        let mut out = Vec::new();
+        for c in self.todos_chats().await? {
+            let tl::enums::Chat::Channel(e) = c else { continue };
+            if !e.broadcast || !e.creator || e.username.is_some() || e.left || Some(e.id.to_string()) == meu {
+                continue;
+            }
+            let Some(h) = e.access_hash else { continue };
+            out.push((chat_ref("channel", e.id, Some(h)), if e.title.is_empty() { "Channel".into() } else { e.title.clone() }));
+        }
+        Ok(out)
+    }
+
+    /// Creates the private channel of a drive folder.
+    pub async fn criar_canal(&self, titulo: &str) -> Result<ChatRef> {
+        let r = self
+            .pedir(&tl::functions::channels::CreateChannel {
+                broadcast: true,
+                megagroup: false,
+                for_import: false,
+                forum: false,
+                title: titulo.chars().take(128).collect(),
+                about: "Folder of the TeleDisk drive. What you upload here shows up in the folder on your computer. #teledisk-folder".into(),
+                geo_point: None,
+                address: None,
+                ttl_period: None,
+            })
+            .await?;
+        for c in updates_chats(&r) {
+            if let tl::enums::Chat::Channel(ch) = c {
+                return Ok(chat_ref("channel", ch.id, Some(ch.access_hash.unwrap_or(0))));
+            }
+        }
+        bail!("Telegram did not return the new channel")
+    }
+
+    /// Forwards messages without re-uploading the files (no "forwarded from" header).
+    /// Returns the new message ids in the same order (None where Telegram did not forward one).
+    pub async fn encaminhar(&self, de: Option<&ChatRef>, ids: &[i64], para: &ChatRef) -> Result<Vec<Option<i64>>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for lote in ids.chunks(100) {
+            let random: Vec<i64> = lote.iter().map(|_| rand::thread_rng().gen()).collect();
+            let u = self
+                .pedir(&tl::functions::messages::ForwardMessages {
+                    silent: true,
+                    background: false,
+                    with_my_score: false,
+                    drop_author: true,
+                    drop_media_captions: false,
+                    noforwards: false,
+                    allow_paid_floodskip: false,
+                    from_ephemeral: false,
+                    from_peer: self.peer_de(de)?,
+                    id: lote.iter().map(|&x| x as i32).collect(),
+                    random_id: random.clone(),
+                    to_peer: self.peer_de(Some(para))?,
+                    top_msg_id: None,
+                    reply_to: None,
+                    schedule_date: None,
+                    schedule_repeat_period: None,
+                    send_as: None,
+                    quick_reply_shortcut: None,
+                    effect: None,
+                    video_timestamp: None,
+                    allow_paid_stars: None,
+                    suggested_post: None,
+                })
+                .await?;
+            // random_id -> new id (UpdateMessageID), in the order they were sent
+            let mut mapa = HashMap::new();
+            let mut novos = Vec::new();
+            for x in updates_list(&u) {
+                match x {
+                    tl::enums::Update::MessageId(m) => {
+                        mapa.insert(m.random_id, m.id as i64);
+                    }
+                    tl::enums::Update::NewChannelMessage(m) => novos.push(m.message),
+                    tl::enums::Update::NewMessage(m) => novos.push(m.message),
+                    _ => {}
+                }
+            }
+            if mapa.is_empty() {
+                // no ids by random_id: take the new messages in order
+                let mut ns: Vec<i64> = novos.iter().filter_map(|m| if let tl::enums::Message::Message(mm) = m { Some(mm.id as i64) } else { None }).collect();
+                ns.sort_unstable();
+                out.extend((0..lote.len()).map(|i| ns.get(i).copied()));
+            } else {
+                out.extend(random.iter().map(|r| mapa.get(r).copied()));
+            }
+        }
+        Ok(out)
+    }
+
+    /// For each id: does the message still exist with a file?
+    pub async fn mensagens_existem(&self, r: &ChatRef, ids: &[i64]) -> Result<Vec<bool>> {
+        let mut out = Vec::with_capacity(ids.len());
+        for lote in ids.chunks(100) {
+            let msgs = self.buscar_mensagens(Some(r), lote).await?;
+            let tem: std::collections::HashSet<i64> = msgs.iter().filter_map(|m| if let tl::enums::Message::Message(mm) = m { mm.media.as_ref().map(|_| mm.id as i64) } else { None }).collect();
+            out.extend(lote.iter().map(|i| tem.contains(i)));
+        }
+        Ok(out)
+    }
+
+    /// Is the channel still there (and joined)? On a network error: true (when in doubt, leave it alone).
+    pub async fn canal_existe(&self, r: &ChatRef) -> bool {
+        let Ok(ic) = input_channel(r.id.as_deref().unwrap_or("0"), r.hash.as_deref().unwrap_or("0")) else { return false };
+        match self.client.invoke(&tl::functions::channels::GetChannels { id: vec![ic] }).await {
+            Ok(tl::enums::messages::Chats::Chats(c)) => matches!(c.chats.first(), Some(tl::enums::Chat::Channel(ch)) if !ch.left),
+            Ok(tl::enums::messages::Chats::Slice(c)) => matches!(c.chats.first(), Some(tl::enums::Chat::Channel(ch)) if !ch.left),
+            Err(e) => !rpc_name(&e).is_some_and(|n| n.starts_with("CHANNEL_INVALID") || n.starts_with("CHANNEL_PRIVATE") || n.starts_with("CHANNEL_PUBLIC_GROUP_NA")),
+        }
+    }
+
+    /// Messages with a file in a chat, id > min_id, newest first. `filtros`: None = every message
+    /// (a folder channel); Some = Telegram's media filters (Sync).
+    async fn varrer(&self, r: &ChatRef, min_id: i64, filtros: Option<&[tl::enums::MessagesFilter]>, cancelado: &(dyn Fn() -> bool + Sync)) -> Result<Vec<MsgMidia>> {
+        let peer = self.peer_de(Some(r))?;
+        let mut out = Vec::new();
+        let mut vistos = std::collections::HashSet::new();
+        let lista: Vec<Option<tl::enums::MessagesFilter>> = match filtros {
+            None => vec![None],
+            Some(f) => f.iter().cloned().map(Some).collect(),
+        };
+        for filtro in lista {
+            let mut offset = 0i32;
+            loop {
+                if cancelado() {
+                    return Ok(out);
+                }
+                let res = match &filtro {
+                    None => self.pedir(&tl::functions::messages::GetHistory { peer: peer.clone(), offset_id: offset, offset_date: 0, add_offset: 0, limit: 100, max_id: 0, min_id: min_id as i32, hash: 0 }).await?,
+                    Some(f) => {
+                        self.pedir(&tl::functions::messages::Search {
+                            peer: peer.clone(),
+                            q: String::new(),
+                            from_id: None,
+                            saved_peer_id: None,
+                            saved_reaction: None,
+                            top_msg_id: None,
+                            filter: f.clone(),
+                            min_date: 0,
+                            max_date: 0,
+                            offset_id: offset,
+                            add_offset: 0,
+                            limit: 100,
+                            max_id: 0,
+                            min_id: min_id as i32,
+                            hash: 0,
+                        })
+                        .await?
+                    }
+                };
+                let msgs = mensagens_de(res);
+                let menor = msgs
+                    .iter()
+                    .map(|m| match m {
+                        tl::enums::Message::Message(x) => x.id,
+                        tl::enums::Message::Service(x) => x.id,
+                        tl::enums::Message::Empty(x) => x.id,
+                    })
+                    .min();
+                for m in &msgs {
+                    if let Some(x) = msg_midia(m) {
+                        if x.id > min_id && vistos.insert(x.id) {
+                            out.push(x);
+                        }
+                    }
+                }
+                match menor {
+                    Some(m) if (m as i64) > min_id + 1 && msgs.len() >= 100 => offset = m,
+                    _ => break,
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Photos, videos, files and music of a chat (Sync).
+    pub async fn varrer_midia(&self, r: &ChatRef, min_id: i64, cancelado: &(dyn Fn() -> bool + Sync)) -> Result<Vec<MsgMidia>> {
+        use tl::enums::MessagesFilter as F;
+        self.varrer(r, min_id, Some(&[F::InputMessagesFilterPhotoVideo, F::InputMessagesFilterDocument, F::InputMessagesFilterMusic]), cancelado).await
+    }
+
+    /// Deletes a channel (used by the live test to clean up its temporary channels).
+    pub async fn apagar_canal(&self, r: &ChatRef) -> Result<()> {
+        let ic = input_channel(r.id.as_deref().unwrap_or("0"), r.hash.as_deref().unwrap_or("0"))?;
+        self.pedir(&tl::functions::channels::DeleteChannel { channel: ic }).await?;
+        Ok(())
+    }
+
+    /// Every message with a file in a folder channel.
+    pub async fn varrer_canal(&self, r: &ChatRef, min_id: i64) -> Result<Vec<MsgMidia>> {
+        self.varrer(r, min_id, None, &|| false).await
+    }
+}

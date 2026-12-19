@@ -5,6 +5,8 @@ pub mod engine;
 pub mod index;
 pub mod merge;
 pub mod mount;
+pub mod pastas;
 pub mod sessao;
+pub mod sync;
 pub mod tg;
 pub mod webdav;
