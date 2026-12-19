@@ -61,6 +61,9 @@ pub struct Config {
     pub sync_intervalo_min: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_horario: Option<String>,
+    /// Port for the Telegram connection instead of 443 (80 or 5222), for networks that block it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tg_porta: Option<u16>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -354,7 +357,8 @@ impl Engine {
             t.desconectar();
         }
         let (id, hash) = self.api().ok_or_else(|| anyhow!("Telegram API key not configured."))?;
-        let s = Arc::new(Sessao::abrir(self.sessao_arquivo(), self.cofre.clone()));
+        let porta = self.config.lock().unwrap().tg_porta;
+        let s = Arc::new(Sessao::abrir(self.sessao_arquivo(), self.cofre.clone()).com_porta(porta));
         if limpo {
             s.apagar();
         }

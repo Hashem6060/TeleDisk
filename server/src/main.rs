@@ -31,6 +31,7 @@ Commands:
                          auto-mount on|off     mount when `run` starts (default on)
                          mode direct|cache     direct upload (default) or with a disk cache
                          cache-gb <n>          disk cache size for mode cache
+                         tg-port 80|5222|auto  Telegram port, for networks where 443 is blocked (default auto = 443)
   sync                 Bring new files from the chats selected for Sync (set up in the desktop app), then exit
   logout               End this session on Telegram and forget it here
 
@@ -237,6 +238,7 @@ fn mostrar_status(e: &Engine) {
     println!("Mount folder:  {}", s["pastaMontagem"].as_str().unwrap_or(""));
     println!("Auto-mount:    {}", si(c.auto_mount != Some(false)));
     println!("Upload mode:   {}", if c.modo_envio.as_deref() == Some("cache") { format!("with disk cache ({} GB)", c.cache_size_gb.unwrap_or(10)) } else { "direct (no disk cache)".into() });
+    println!("Telegram port: {}", c.tg_porta.map(|p| p.to_string()).unwrap_or_else(|| "443 (auto)".into()));
     println!("rclone:        {}", if s["rclone"].as_bool() == Some(true) { "found" } else { "NOT FOUND (install rclone)" });
     if cfg!(target_os = "linux") {
         println!("FUSE:          {}", if s["fuse"].as_bool() == Some(true) { "ok" } else { "NOT FOUND (install fuse3)" });
@@ -260,6 +262,12 @@ fn set(e: &Engine, chave: &str, valor: &str) -> Result<()> {
                 .into())
             }
             "cache-gb" => c.cache_size_gb = Some(valor.parse().map_err(|_| anyhow!("cache-gb needs a number"))?),
+            "tg-port" => {
+                c.tg_porta = match valor {
+                    "auto" | "443" | "" => None,
+                    v => Some(v.parse().map_err(|_| anyhow!("tg-port is 80, 5222 or auto"))?),
+                }
+            }
             _ => bail!("Unknown setting {chave:?}. See: teledisk-server help"),
         }
     }

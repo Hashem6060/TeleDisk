@@ -29,6 +29,9 @@ impl std::error::Error for SessaoErro {}
 pub struct Sessao {
     data: Mutex<SessionData>,
     arquivo: Option<(PathBuf, CofreLocal)>,
+    /// Port used for every datacenter instead of the stored one (networks that only let port 443
+    /// through as HTTPS; Telegram also answers on 80 and 5222).
+    porta: Option<u16>,
 }
 
 impl Sessao {
@@ -45,12 +48,18 @@ impl Sessao {
                 data.dc_options.insert(o.id, o);
             }
         }
-        Sessao { data: Mutex::new(data), arquivo: Some((arquivo, cofre)) }
+        Sessao { data: Mutex::new(data), arquivo: Some((arquivo, cofre)), porta: None }
     }
 
     /// A throw-away session (nothing written to disk).
     pub fn memoria() -> Self {
-        Sessao { data: Mutex::new(SessionData::default()), arquivo: None }
+        Sessao { data: Mutex::new(SessionData::default()), arquivo: None, porta: None }
+    }
+
+    /// Connects to every datacenter on `porta` (None: the port Telegram gave).
+    pub fn com_porta(mut self, porta: Option<u16>) -> Self {
+        self.porta = porta;
+        self
     }
 
     /// True if some datacenter has an auth key (a login may exist).
@@ -103,7 +112,12 @@ impl Session for Sessao {
     }
 
     fn dc_option(&self, dc_id: i32) -> Result<Option<DcOption>, SessaoErro> {
-        Ok(self.data.lock().map_err(|_| SessaoErro)?.dc_options.get(&dc_id).cloned())
+        let mut o = self.data.lock().map_err(|_| SessaoErro)?.dc_options.get(&dc_id).cloned();
+        if let (Some(o), Some(p)) = (o.as_mut(), self.porta) {
+            o.ipv4.set_port(p);
+            o.ipv6.set_port(p);
+        }
+        Ok(o)
     }
 
     fn set_dc_option(&self, dc_option: &DcOption) -> BoxFuture<'_, Result<(), SessaoErro>> {
