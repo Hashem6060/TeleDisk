@@ -31,7 +31,7 @@ async fn mount_and_use_folders() {
     let port = srv.listen().await.unwrap();
     let m = Mounter::new(rclone.into(), dir.path().join("cache"), Arc::new(|l| println!("{l}")));
     let alvo = if cfg!(windows) { mount::letras_livres(None).await.pop().expect("a free letter") } else { dir.path().join("mnt").to_string_lossy().into_owned() };
-    m.montar(Opcoes { alvo, port, token: "tok123".into(), cache_gb: 1, com_cache: false }).await.expect("mounted");
+    m.montar(Opcoes { alvo, port, token: "tok123".into(), cache_gb: 1, com_cache: false, volume: "TeleDisk".into() }).await.expect("mounted");
     let raiz = std::path::PathBuf::from(m.caminho().unwrap());
     println!("mounted at {}", raiz.display());
     // file system calls on the drive run on blocking threads (the server answers on the runtime)

@@ -9,18 +9,20 @@
 //!   teledisk-server logout            end the session on Telegram and forget it here
 //!
 //! Options: --data <folder> (default $TELEDISK_DATA or ~/.local/share/teledisk),
-//!          --rclone <path> (default $TELEDISK_RCLONE or `rclone` from the PATH).
+//!          --rclone <path> (default $TELEDISK_RCLONE or `rclone` from the PATH),
+//!          --account <name> (another Telegram account with its own drive; see `accounts`).
 
 use anyhow::{anyhow, bail, Result};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use teledisk_core::contas;
 use teledisk_core::engine::{traduz, Engine};
 
 const AJUDA: &str = "TeleDisk server (no window)
 
-Usage: teledisk-server [--data <folder>] [--rclone <path>] <command>
+Usage: teledisk-server [--data <folder>] [--rclone <path>] [--account <name>] <command>
 
 Commands:
   login [--phone]      Sign in to Telegram (QR code in the terminal; --phone: phone number + code)
@@ -34,13 +36,23 @@ Commands:
                          tg-port 80|5222|auto  Telegram port, for networks where 443 is blocked (default auto = 443)
   sync                 Bring new files from the chats selected for Sync (set up in the desktop app), then exit
   logout               End this session on Telegram and forget it here
+  accounts             List the Telegram accounts on this server
+  remove               With --account: sign that account out and delete its local data
+
+Several accounts: add --account <name> to any command (letters, digits, - and _), e.g.
+  teledisk-server --account work login     sign in a second Telegram account (drive ~/TeleDisk-work)
+  teledisk-server run                      runs every signed-in account, each with its own drive
+  teledisk-server --account work run       runs only that one
+Without --account the commands use the first (main) account.
 
 Data folder: --data, or $TELEDISK_DATA, or ~/.local/share/teledisk
 rclone:      --rclone, or $TELEDISK_RCLONE, or `rclone` from the PATH";
 
 struct Args {
+    /// Data folder of the main account (the others are inside it, in accounts/).
     data: PathBuf,
     rclone: PathBuf,
+    conta: Option<String>,
     cmd: Vec<String>,
 }
 
@@ -48,11 +60,19 @@ fn args() -> Result<Args> {
     let mut data = std::env::var_os("TELEDISK_DATA").map(PathBuf::from);
     let mut rclone = std::env::var_os("TELEDISK_RCLONE").map(PathBuf::from);
     let mut cmd = Vec::new();
+    let mut conta = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--data" => data = Some(it.next().ok_or_else(|| anyhow!("--data needs a folder"))?.into()),
             "--rclone" => rclone = Some(it.next().ok_or_else(|| anyhow!("--rclone needs a path"))?.into()),
+            "--account" => {
+                let n = it.next().ok_or_else(|| anyhow!("--account needs a name"))?;
+                if n != contas::PRINCIPAL && !contas::id_valido(&n) {
+                    bail!("Account names use letters, digits, - and _ only.");
+                }
+                conta = if n == contas::PRINCIPAL { None } else { Some(n) };
+            }
             "-h" | "--help" => cmd = vec!["help".into()],
             "-V" | "--version" => cmd = vec!["version".into()],
             _ => cmd.push(a),
@@ -63,7 +83,7 @@ fn args() -> Result<Args> {
         let nome = if cfg!(windows) { "rclone.exe" } else { "rclone" };
         std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(nome)).find(|p| p.exists())).unwrap_or_else(|| PathBuf::from(nome))
     });
-    Ok(Args { data, rclone, cmd })
+    Ok(Args { data, rclone, conta, cmd })
 }
 
 /// Reads one line from the terminal (hidden for passwords).
@@ -126,7 +146,7 @@ async fn login(e: &Arc<Engine>, telefone: bool) -> Result<()> {
             }
         }
     } else if tokio::time::timeout(Duration::from_secs(60), e.resume()).await.unwrap_or(false) {
-        println!("Already signed in. To use another account, run `teledisk-server logout` first.");
+        println!("Already signed in. To add another Telegram account: teledisk-server --account <name> login");
         return Ok(());
     }
     if telefone {
@@ -193,6 +213,7 @@ async fn login(e: &Arc<Engine>, telefone: bool) -> Result<()> {
         s["channel"]["title"].as_str().unwrap_or("?")
     );
     println!("Now start the drive: teledisk-server run   (or: sudo systemctl enable --now teledisk@$USER)");
+    println!("If the service is already running, restart it to add this account: sudo systemctl restart teledisk@$USER");
     Ok(())
 }
 
@@ -209,21 +230,74 @@ async fn esperar_sinal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn run(e: &Arc<Engine>) -> Result<()> {
-    if !e.state()["hasApi"].as_bool().unwrap_or(false) {
+/// Runs the given accounts until SIGTERM / Ctrl+C: each signs in and mounts its own drive.
+async fn run(engines: Vec<(String, Arc<Engine>)>) -> Result<()> {
+    let mut ativas = vec![];
+    for (id, e) in engines {
+        if !e.state()["hasApi"].as_bool().unwrap_or(false) {
+            println!("Account {id}: not signed in, skipped (run: teledisk-server{} login).", if id == contas::PRINCIPAL { String::new() } else { format!(" --account {id}") });
+            continue;
+        }
+        ativas.push((id, e));
+    }
+    if ativas.is_empty() {
         bail!("Not signed in. Run: teledisk-server login");
     }
     // resume() keeps retrying while there is no network; stop cleanly on a signal meanwhile
-    let ok = tokio::select! {
-        ok = e.resume() => ok,
+    let todas = futures_util::future::join_all(ativas.iter().map(|(_, e)| e.resume()));
+    let oks = tokio::select! {
+        r = todas => r,
         _ = esperar_sinal() => return Ok(()),
     };
-    if !ok {
+    let mut alguma = false;
+    for ((id, _), ok) in ativas.iter().zip(&oks) {
+        if *ok {
+            alguma = true;
+        } else {
+            println!("Account {id}: the saved login is missing or was ended on Telegram. Sign in again with login.");
+        }
+    }
+    if !alguma {
         bail!("Not signed in (the saved login is missing or was ended on Telegram). Run: teledisk-server login");
     }
     esperar_sinal().await;
-    e.log("Stopping: unmounting and saving the index...".into());
-    let _ = tokio::time::timeout(Duration::from_secs(60), e.shutdown()).await;
+    let rodando: Vec<&Arc<Engine>> = ativas.iter().zip(&oks).filter(|(_, ok)| **ok).map(|((_, e), _)| e).collect();
+    for e in &rodando {
+        e.log("Stopping: unmounting and saving the index...".into());
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(60), futures_util::future::join_all(rodando.iter().map(|e| e.shutdown()))).await;
+    Ok(())
+}
+
+/// One account's engine, logging to its app.log (and to the terminal / journal when `mostrar`).
+fn abrir(a: &Args, id: &str, mostrar: bool) -> Result<Arc<Engine>> {
+    let data = contas::pasta(&a.data, id);
+    std::fs::create_dir_all(&data)?;
+    let e = Engine::new(data.clone(), a.rclone.clone(), env!("CARGO_PKG_VERSION"))?;
+    let arq = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(data.join("app.log"))?);
+    let _ = writeln!(arq.lock().unwrap(), "--- Starting teledisk-server v{} ({}) data={}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, data.display());
+    let prefixo = if id == contas::PRINCIPAL { String::new() } else { format!("[{id}] ") };
+    *e.log_externo.lock().unwrap() = Some(Box::new(move |l: &str| {
+        let _ = writeln!(arq.lock().unwrap(), "{l}");
+        if mostrar {
+            println!("{prefixo}{l}");
+        }
+    }));
+    Ok(e)
+}
+
+fn mostrar_contas(a: &Args) -> Result<()> {
+    for id in contas::lista(&a.data) {
+        let e = Engine::new(contas::pasta(&a.data, &id), a.rclone.clone(), env!("CARGO_PKG_VERSION"))?;
+        let c = e.config.lock().unwrap().clone();
+        let login = e.data_dir().join("session.dat").exists();
+        println!(
+            "{id:<16} {:<10} channel: {:<20} drive: {}",
+            if login { "signed in" } else { "no login" },
+            c.channel.as_ref().map(|c| c.title.clone()).unwrap_or_else(|| "-".into()),
+            e.state()["pastaMontagem"].as_str().unwrap_or("")
+        );
+    }
     Ok(())
 }
 
@@ -316,21 +390,49 @@ async fn principal() -> Result<()> {
     // servers rarely have a desktop keychain, and `login` (SSH session) and `run` (systemd) would see
     // different ones: the local secrets are sealed with a key file readable only by this user instead
     std::env::set_var("TELEDISK_SEM_CHAVEIRO", "1");
-    let e = Engine::new(a.data.clone(), a.rclone.clone(), env!("CARGO_PKG_VERSION"))?;
-    // the log: to the terminal / journal, and to app.log in the data folder
-    let arq = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(a.data.join("app.log"))?);
-    let _ = writeln!(arq.lock().unwrap(), "--- Starting teledisk-server v{} ({}) data={}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, a.data.display());
-    let mostrar = cmd.first() == Some(&"run") || cmd.first() == Some(&"sync");
-    *e.log_externo.lock().unwrap() = Some(Box::new(move |l: &str| {
-        let _ = writeln!(arq.lock().unwrap(), "{l}");
-        if mostrar {
-            println!("{l}");
+    let id = a.conta.clone().unwrap_or_else(|| contas::PRINCIPAL.into());
+    if cmd.first() == Some(&"accounts") {
+        return mostrar_contas(&a);
+    }
+    if cmd.first() == Some(&"run") && a.conta.is_none() {
+        // every account, each with its own drive
+        let mut engines = vec![];
+        for id in contas::lista(&a.data) {
+            engines.push((id.clone(), abrir(&a, &id, true)?));
         }
-    }));
+        return run(engines).await;
+    }
+    let existe = contas::pasta(&a.data, &id).join("config.json").exists();
+    if !existe && id != contas::PRINCIPAL && !cmd.first().is_some_and(|c| *c == "login") {
+        bail!("There is no account {id:?}. Create it with: teledisk-server --account {id} login");
+    }
+    let mostrar = cmd.first() == Some(&"run") || cmd.first() == Some(&"sync");
+    let e = abrir(&a, &id, mostrar)?;
+    if !existe && id != contas::PRINCIPAL {
+        // a new account: its own drive folder, and the API key (and Telegram port) of the main one
+        let principal = Engine::new(a.data.clone(), a.rclone.clone(), env!("CARGO_PKG_VERSION"))?;
+        let tem_chave = principal.chave_api().is_some();
+        contas::preparar(&e, &id, &[], Some(principal.as_ref())).await?;
+        if tem_chave {
+            println!("New account {id}: using the same Telegram API key as the main account.");
+        }
+    }
     match cmd.as_slice() {
         ["login"] | ["login", "--qr"] => com_montagem_desligada(&e, false).await,
         ["login", "--phone"] => com_montagem_desligada(&e, true).await,
-        ["run"] => run(&e).await,
+        ["run"] => run(vec![(id, Arc::clone(&e))]).await,
+        ["remove"] => {
+            if a.conta.is_none() {
+                bail!("Say which account: teledisk-server --account <name> remove (the main account: use logout).");
+            }
+            if tokio::time::timeout(Duration::from_secs(60), e.resume()).await.unwrap_or(false) {
+                e.sair().await?;
+            }
+            e.log_externo.lock().unwrap().take();
+            contas::apagar(&a.data, &id)?;
+            println!("Account {id} removed. Its files stay in its Telegram channel. If its service unit runs, restart it.");
+            Ok(())
+        }
         ["status"] => {
             mostrar_status(&e);
             Ok(())

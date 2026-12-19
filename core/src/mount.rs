@@ -29,6 +29,8 @@ pub struct Opcoes {
     pub token: String,
     pub cache_gb: u32,
     pub com_cache: bool,
+    /// Name shown in Explorer / Finder.
+    pub volume: String,
 }
 
 pub struct Mounter {
@@ -197,9 +199,9 @@ impl Mounter {
         args.push(format!("--cache-dir={}", self.cache_dir.display()));
         args.push(format!("--config={}", conf.display()));
         if cfg!(windows) {
-            args.extend(["--volname=TeleDisk".into(), "-o".into(), "FileSystemName=TeleDisk".into()]);
+            args.extend([format!("--volname={}", o.volume), "-o".into(), "FileSystemName=TeleDisk".into()]);
         } else if cfg!(target_os = "macos") {
-            args.push("--volname=TeleDisk".into());
+            args.push(format!("--volname={}", o.volume));
         }
         (self.log)(format!("Mounting with rclone at {alvo} {}", if o.com_cache { "(with disk cache)" } else { "(direct upload, no disk cache)" }));
         // the token goes in the environment, not on the command line (which any local process can read)

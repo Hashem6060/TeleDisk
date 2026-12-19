@@ -13,6 +13,7 @@ The older Electron version is on branch `javascript-edition`; both must keep rea
 - `core/src/merge.rs` — 3-way index merge (same result as the JS `mesclarIndices`).
 - `core/src/mount.rs` — rclone: WinFsp drive letter (fallback `net use`), FUSE folder on Linux, `nfsmount` on macOS.
 - `core/src/cifra.rs` — optional AES-256-CTR file encryption; key wrapped with scrypt + GCM in the index.
+- `core/src/contas.rs` — several Telegram accounts: the main one in the data folder, the others in `<data>/accounts/<id>/`, each its own `Engine` (own drive letter / folder, volume name, log). The app keeps a list and an active one; `teledisk-server` takes `--account` and `run` starts them all.
 - `core/src/pastas.rs` — folders = private channels (`meta.pastas`); moving files between folders forwards the messages. `core/src/sync.rs` — chat import into `\Telegram` (`meta.sync.chats`).
 - Never hold the index lock while calling `log`/`emit` (they read the index for the state → deadlock).
 - `app/src/main.rs` — Tauri shell: tray, window, `chamar(nome, args)` dispatches every `window.api` call (`app/ui/api.js`).

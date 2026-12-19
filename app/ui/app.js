@@ -35,9 +35,13 @@ function mostrar(id) {
   for (const s of document.querySelectorAll('.tela')) s.classList.toggle('oculto', s.id !== id);
 }
 
+let contaAtual = null; // the account the window shows (states of the others are ignored)
 function render(s) {
+  if (contaAtual && s.conta && s.conta !== contaAtual) return; // late state of the account we left
+  if (s.conta) contaAtual = s.conta;
   if (!s.log) s.log = estado ? estado.log : []; // the log only comes when it changed
   estado = s;
+  if (s.contas) renderContas(s.contas);
   const logado = s.status === 'conectado' || s.status === 'montado';
   document.querySelector('nav').classList.toggle('oculto', !logado);
   $('usuario').innerHTML = s.user ? `Signed in as<br><b></b>` : '';
@@ -86,7 +90,10 @@ function renderResto(s, logado) {
   const m = s.mounted;
   const win = s.plataforma === 'windows';
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? (win ? `TeleDisk (${m.letter}:)` : 'TeleDisk') : 'TeleDisk';
+  const vol = s.volume || 'TeleDisk';
+  if (document.activeElement !== $('nomeUnidade')) $('nomeUnidade').value = vol;
+  $('lblNome').classList.toggle('oculto', !logado || s.plataforma === 'linux'); // FUSE on Linux has no drive name
+  $('discoTitulo').textContent = m ? (win ? `${vol} (${m.letter}:)` : vol) : vol;
   $('discoSub').textContent = m ? (win ? 'Mounted — open it from File Explorer like a regular drive' : `Mounted at ${m.letter}`) : (logado ? 'Ready to mount' : 'Disconnected');
   // Linux/macOS: the drive is a folder, not a letter
   $('lblLetra').classList.toggle('oculto', !win);
@@ -99,7 +106,7 @@ function renderResto(s, logado) {
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
-  $('letra').disabled = !!m;
+  $('letra').disabled = !logado;
   const sel = $('letra');
   const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
   const atual = m ? m.letter : (sel.value || s.letter);
@@ -236,6 +243,24 @@ $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };
 $('btWinfsp').onclick = async () => { toast('Installing WinFsp... confirm the Windows permission prompt.'); if (await chamar($('btWinfsp'), 'instalarWinfsp')) toast('WinFsp installed! The drive now accepts files of any size.'); };
 $('btDesmontar').onclick = () => chamar($('btDesmontar'), 'desmontar');
 $('letra').addEventListener('focus', () => api.letras());
+// changing the letter saves it; a mounted drive moves to the new letter right away
+$('letra').addEventListener('change', async () => {
+  const l = $('letra').value;
+  if (!estado || !l) return;
+  const montado = !!estado.mounted;
+  if (montado) toast(`Moving the drive to ${l}:...`);
+  const r = await chamar($('letra'), 'mudarUnidade', { letter: l });
+  if (r) { render(r); toast(montado ? `The drive is now ${l}:.` : `Saved: the drive will use ${l}:.`); }
+});
+async function renomearUnidade() {
+  const n = $('nomeUnidade').value.trim();
+  if (!estado || n === (estado.volume || 'TeleDisk')) return;
+  const r = await chamar(null, 'mudarUnidade', { nome: n });
+  if (r) { render(r); toast(`Drive renamed to "${r.volume}".`); }
+  else $('nomeUnidade').value = estado.volume || 'TeleDisk';
+}
+$('nomeUnidade').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('nomeUnidade').blur(); } });
+$('nomeUnidade').addEventListener('change', renomearUnidade);
 
 let pastaCacheEscolhida; // undefined = unchanged; '' = default
 const modoEscolhido = () => (document.querySelector('input[name=modoEnvio]:checked') || {}).value || 'direto';
@@ -445,6 +470,55 @@ $('btBuscar').onclick = async () => {
   const r = await chamar($('btBuscar'), 'buscarMudancas');
   if (r !== null) toast(r === true ? 'Changes from the other computer applied.' : 'Everything is already up to date.');
 };
+
+// ---------- several accounts ----------
+let contasAssin = '';
+function renderContas(lista) {
+  const assin = JSON.stringify(lista);
+  if (assin === contasAssin) return;
+  contasAssin = assin;
+  const sel = $('contaSel');
+  sel.innerHTML = '';
+  for (const c of lista) {
+    const quem = c.nome || (c.status === 'reconectando' ? 'Signing in...' : 'Not signed in');
+    const onde = c.unidade ? c.unidade.replace(/\\$/, '') : c.volume;
+    const o = new Option(`${quem} · ${onde}`, c.id);
+    o.title = `${quem} — drive "${c.volume}"${c.unidade ? ' at ' + c.unidade : ''}`;
+    sel.add(o);
+  }
+  const ativa = lista.find((c) => c.ativa) || lista[0];
+  if (ativa) sel.value = ativa.id;
+  $('btContaRemover').classList.toggle('oculto', !ativa || ativa.id === 'main');
+  $('contaRepetida').classList.toggle('oculto', !ativa || !ativa.repetida);
+}
+// the window now shows another account: forget what belonged to the previous one
+function contaMudou(s) {
+  contaAtual = s.conta;
+  qrPedido = false; aba = 'qr'; trocandoChave = false;
+  conversas = null; atividadeAssin = ''; pastasAssin = '';
+  $('log').dataset.txt = '';
+  $('listaConv').innerHTML = '<p class="vazio">Open this tab while connected to load your chats.</p>';
+  estado = null;
+  render(s);
+  if (telaAtual === 'opcoes') carregarOpcoes();
+  if (telaAtual === 'sync' && ['conectado', 'montado'].includes(s.status)) carregarConversas();
+}
+$('contaSel').onchange = async () => {
+  const s = await chamar(null, 'contaTrocar', $('contaSel').value);
+  if (s) contaMudou(s);
+};
+$('btContaNova').onclick = async () => {
+  const s = await chamar($('btContaNova'), 'contaAdicionar');
+  if (s) { contaMudou(s); toast('New account added. Sign in with another Telegram account: it gets its own drive.'); }
+};
+$('btContaRemover').onclick = async () => {
+  const c = (estado && estado.contas || []).find((x) => x.ativa);
+  if (!c || c.id === 'main') return;
+  if (!confirm(`Remove the account "${c.nome || c.volume}" from TeleDisk on this computer? Its drive is unmounted and it is signed out. Its files stay in its Telegram channel.`)) return;
+  const s = await chamar($('btContaRemover'), 'contaRemover', c.id);
+  if (s) { contaMudou(s); toast('Account removed.'); }
+};
+api.aoMudarContas((lista) => { renderContas(lista); if (estado) estado.contas = lista; });
 
 api.aoMudarEstado(render);
 chamar(null, 'estado').then((s) => s && render(s));

@@ -33,6 +33,13 @@ impl CofreLocal {
         Ok(CofreLocal { key: Self::do_arquivo(data_dir)?, no_chaveiro: false })
     }
 
+    /// Removes the key of a data folder that was deleted (nothing it sealed can be opened anymore).
+    pub fn esquecer(conta: &str) {
+        if let Ok(e) = keyring::Entry::new(SERVICE, conta) {
+            let _ = e.delete_credential();
+        }
+    }
+
     fn do_chaveiro(conta: &str) -> Result<[u8; 32]> {
         let e = keyring::Entry::new(SERVICE, conta)?;
         match e.get_password() {

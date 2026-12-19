@@ -19,6 +19,10 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .nav { background: none; border: 0; color: var(--suave); text-align: left; padding: 9px 12px; border-radius: 8px; font: inherit; cursor: pointer; }
 .nav:hover { background: var(--painel2); color: var(--texto); }
 .nav.ativo { background: var(--painel2); color: var(--destaque); box-shadow: inset 2px 0 0 var(--destaque); }
+.contas { display: flex; flex-direction: column; gap: 8px; }
+.contas select { width: 100%; padding: 8px 10px; }
+.contas-acoes { display: flex; gap: 6px; flex-wrap: wrap; }
+.aviso-conta { color: var(--amarelo); }
 .usuario { margin-top: auto; font-size: 12px; color: var(--suave); word-break: break-word; }
 .usuario b { color: var(--destaque); }
 footer { font-size: 12px; color: var(--suave); border-top: 1px solid var(--borda); padding-top: 12px; }
@@ -63,6 +67,7 @@ button:disabled { opacity: .5; cursor: wait; }
 .disco-acoes { display: flex; flex-direction: column; gap: 8px; min-width: 180px; }
 .letra { flex-direction: row; align-items: center; justify-content: space-between; }
 .letra select { width: 80px; }
+.letra.nome input { width: 130px; padding: 8px 10px; }
 
 .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .numero { background: var(--painel); border: 1px solid var(--borda); border-radius: 14px; padding: 14px 16px; }
@@ -167,3 +172,5 @@ button.perigo:hover { background: #ff4d7d33; }
 /* Rust/Tauri build: parts of the Windows (Electron) version that are not ported yet */
 .so-electron { display: none !important; }
 .letra.pasta input { min-width: 220px; }
+/* after the button rules, so it wins */
+button.mini { padding: 6px 10px; font-size: 12px; border-radius: 8px; }

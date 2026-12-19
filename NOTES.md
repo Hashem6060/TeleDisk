@@ -29,6 +29,7 @@ The Electron version (0.11.x and older) is on branch `javascript-edition`.
 
 ## History
 
+- **0.14.0 beta**: the drive letter can be changed any time (a mounted drive moves to it) and is remembered; the drive can be renamed (Name next to Letter). **Several Telegram accounts** at once (`core/src/contas.rs`): + Add account / Remove in the sidebar, each with its own drive; `teledisk-server --account <name>`, and `run` starts every signed-in account.
 - **0.13.2 beta**: the index lookup also reads the pinned backup (Telegram's search can lag minutes behind; a new computer that missed the latest backup merged an incomplete index). New `teledisk-server` (headless, `server/`) with `set tg-port 80` for networks that block MTProto on 443.
 - **0.13.1 beta**: Settings › Updates has a **Restart and update** button (before, it was only in the banner on the Drive screen).
 

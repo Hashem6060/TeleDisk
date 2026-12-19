@@ -7,12 +7,13 @@
     'limparPrevias', 'montar', 'desmontar', 'instalarWinfsp', 'abrirUnidade', 'letras', 'backup', 'conversas', 'salvarSync',
     'sincronizar', 'buscarMudancas', 'reativarPasta', 'sair', 'abrirLink', 'abrirDados', 'salvarChaveApi', 'abrirTelegramApi',
     'atualizacaoVerificar', 'atualizacaoInstalar', 'atualizacaoAbrir', 'opcoes', 'salvarOpcoes', 'escolherPastaCache',
-    'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar'];
+    'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar', 'contas', 'contaTrocar', 'contaAdicionar', 'contaRemover', 'mudarUnidade'];
   const api = {};
   for (const nome of nomes) {
     api[nome] = (...args) => invoke('chamar', { nome, args }).catch((e) => ({ ok: false, error: String(e) }));
   }
   api.aoErro = (fn) => { listen('erro', (e) => fn(e.payload)); };
   api.aoMudarEstado = (fn) => { listen('estado', (e) => fn(e.payload)); };
+  api.aoMudarContas = (fn) => { listen('contas', (e) => fn(e.payload)); };
   window.api = api;
 })();

@@ -64,6 +64,9 @@ pub struct Config {
     /// Port for the Telegram connection instead of 443 (80 or 5222), for networks that block it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tg_porta: Option<u16>,
+    /// Name of the drive in Explorer / Finder (default "TeleDisk"); each extra account has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -208,12 +211,7 @@ impl Engine {
         std::fs::create_dir_all(&data_dir)?;
         let config_file = data_dir.join("config.json");
         let config: Config = std::fs::read(&config_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let conta = format!("local-key-{:x}", {
-            use sha2::Digest;
-            let h = sha2::Sha256::digest(data_dir.to_string_lossy().as_bytes());
-            u64::from_be_bytes(h[..8].try_into().unwrap())
-        });
-        let cofre = CofreLocal::abrir(&data_dir, &conta)?;
+        let cofre = CofreLocal::abrir(&data_dir, &conta_chaveiro(&data_dir))?;
         let cache = PathBuf::from(config.pasta_cache.clone().unwrap_or_else(|| data_dir.to_string_lossy().into_owned())).join("cache");
         let e = Arc::new_cyclic(|w: &Weak<Engine>| {
             let w2 = w.clone();
@@ -337,6 +335,28 @@ impl Engine {
         }
     }
 
+    /// The Telegram API key (to give a new account on this computer the same one).
+    pub fn chave_api(&self) -> Option<(i32, String)> {
+        self.api()
+    }
+
+    /// Who is signed in and where the drive is: for the account list (cheap).
+    pub fn resumo(&self) -> Value {
+        let (status, user, uid) = {
+            let st = self.st.lock().unwrap();
+            (st.status, st.user.as_ref().map(|u| if u.name.is_empty() { u.phone.clone() } else { u.name.clone() }), st.user.as_ref().map(|u| u.id.clone()))
+        };
+        let c = self.config.lock().unwrap();
+        json!({
+            "status": status,
+            "nome": user,
+            "uid": uid,
+            "unidade": self.mounter.caminho(),
+            "letter": c.letter.clone().unwrap_or_else(|| "T".into()),
+            "volume": c.volume.clone().unwrap_or_else(|| "TeleDisk".into()),
+        })
+    }
+
     fn api(&self) -> Option<(i32, String)> {
         let c = self.config.lock().unwrap();
         let id: i32 = c.api_id.as_ref()?.parse().ok()?;
@@ -394,6 +414,7 @@ impl Engine {
             "channel": c.channel.as_ref().map(|c| json!({ "title": c.title })),
             "mounted": montado,
             "letter": c.letter.clone().unwrap_or_else(|| "T".into()),
+            "volume": c.volume.clone().unwrap_or_else(|| "TeleDisk".into()),
             "pastaMontagem": c.pasta_montagem.clone().unwrap_or_else(mount::pasta_padrao),
             "plataforma": std::env::consts::OS,
             "cacheSizeGB": c.cache_size_gb.unwrap_or(10),
@@ -1226,6 +1247,41 @@ impl Engine {
         l
     }
 
+    /// Changes the drive letter (Windows) and/or the drive's name, saves them, and remounts the
+    /// drive if it is mounted so the change shows right away. An empty name means "TeleDisk".
+    pub async fn mudar_unidade(&self, letra: Option<String>, nome: Option<String>) -> Result<Value> {
+        let letra = letra.map(|l| l.chars().filter(|c| c.is_ascii_alphabetic()).take(1).collect::<String>().to_uppercase()).filter(|l| !l.is_empty());
+        let nome = nome.map(|n| nome_volume(&n));
+        let atual = self.mounter.alvo();
+        if let Some(l) = &letra {
+            if atual.as_deref() != Some(l.as_str()) && !mount::letras_livres(atual.as_deref()).await.contains(l) {
+                bail!("The letter {l}: is already used by another drive. Choose another one.");
+            }
+        }
+        let mudou = {
+            let mut c = self.config.lock().unwrap();
+            let antes = (c.letter.clone(), c.volume.clone());
+            if let Some(l) = &letra {
+                c.letter = Some(l.clone());
+            }
+            if let Some(n) = nome {
+                c.volume = if n == "TeleDisk" { None } else { Some(n) };
+            }
+            antes != (c.letter.clone(), c.volume.clone())
+        };
+        self.save_config();
+        if mudou && atual.is_some() {
+            if self.enviando() {
+                bail!("Saved. It applies after the current uploads finish: unmount and mount the drive then.");
+            }
+            self.desmontar().await;
+            let l = self.config.lock().unwrap().letter.clone();
+            self.montar(if cfg!(windows) { l } else { None }).await?;
+        }
+        self.emit();
+        Ok(self.state())
+    }
+
     /// Mounts the drive. `alvo`: a letter on Windows, a folder elsewhere (None = the saved one).
     pub async fn montar(&self, alvo: Option<String>) -> Result<Value> {
         let s = self.server.lock().unwrap().clone().ok_or_else(|| anyhow!("Connect to Telegram first."))?;
@@ -1257,13 +1313,13 @@ impl Engine {
             p
         };
         self.save_config();
-        let (cache_gb, com_cache) = {
+        let (cache_gb, com_cache, volume) = {
             let c = self.config.lock().unwrap();
-            (c.cache_size_gb.unwrap_or(10), c.modo_envio.as_deref() == Some("cache"))
+            (c.cache_size_gb.unwrap_or(10), c.modo_envio.as_deref() == Some("cache"), c.volume.clone().unwrap_or_else(|| "TeleDisk".into()))
         };
         let port = *s.port.lock().unwrap();
         let token = s_token(&s);
-        let modo = self.mounter.montar(OpcoesMontagem { alvo, port, token, cache_gb, com_cache }).await?;
+        let modo = self.mounter.montar(OpcoesMontagem { alvo, port, token, cache_gb, com_cache, volume }).await?;
         self.set_status("montado");
         let caminho = self.mounter.caminho().unwrap_or_default();
         self.log(format!("Drive {caminho} mounted ({}).", if modo == mount::Modo::Rclone { "full mode" } else { "native mode" }));
@@ -1357,6 +1413,24 @@ impl Engine {
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }
+}
+
+/// A drive name Windows and macOS accept: no \\ / : * ? " < > |, at most 32 characters; empty = "TeleDisk".
+pub fn nome_volume(n: &str) -> String {
+    let limpo: String = n.chars().filter(|c| !c.is_control() && !"\\/:*?\"<>|".contains(*c)).take(32).collect();
+    let limpo = limpo.trim().to_string();
+    if limpo.is_empty() {
+        "TeleDisk".into()
+    } else {
+        limpo
+    }
+}
+
+/// Name of this data folder's key in the OS keychain.
+pub fn conta_chaveiro(data_dir: &Path) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(data_dir.to_string_lossy().as_bytes());
+    format!("local-key-{:x}", u64::from_be_bytes(h[..8].try_into().unwrap()))
 }
 
 fn s_token(s: &DriveServer) -> String {

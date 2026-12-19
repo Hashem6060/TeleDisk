@@ -20,6 +20,14 @@
     <button class="nav" data-tela="registro">Log</button>
   </nav>
   <div class="status off" id="statusPill" aria-live="polite"><i></i><span>Starting...</span></div>
+  <div class="contas" id="contasBox">
+    <label>Account<select id="contaSel" aria-label="Telegram account"></select></label>
+    <p class="dica aviso-conta oculto" id="contaRepetida">This Telegram account is open twice: both drives show the same files. Remove one of them.</p>
+    <div class="contas-acoes">
+      <button class="sec mini" id="btContaNova">+ Add account</button>
+      <button class="perigo mini oculto" id="btContaRemover">Remove</button>
+    </div>
+  </div>
   <div class="usuario" id="usuario"></div>
   <footer>
     <a href="#" id="lnkRepo">github.com/Hashem6060/TeleDisk</a>
@@ -106,7 +114,8 @@
         <small id="discoUso">∞ free</small>
       </div>
       <div class="disco-acoes">
-        <label class="letra" id="lblLetra">Letter<select id="letra"></select></label>
+        <label class="letra" id="lblLetra">Letter<select id="letra" title="Change it any time: the drive moves to the new letter"></select></label>
+        <label class="letra nome" id="lblNome">Name<input id="nomeUnidade" maxlength="32" spellcheck="false" autocomplete="off" title="The name shown in File Explorer. Press Enter to apply."></label>
         <label class="letra pasta oculto" id="lblPasta">Folder<input id="pastaMontagem" spellcheck="false" autocomplete="off"></label>
         <button class="prim" id="btMontar">Mount drive</button>
         <button class="sec oculto" id="btAbrir">Open in Explorer</button>
@@ -255,6 +264,11 @@
         <button class="sec" id="btDados">Open data folder</button>
         <button class="perigo" id="btSair">Sign out</button>
       </div>
+    </div>
+    <div class="cartao">
+      <h2>More accounts</h2>
+      <p class="dica">TeleDisk can open several Telegram accounts at the same time. Each one has its own private channel and its own drive (a different letter), and you switch between them with <b>Account</b> on the left. Click <b>+ Add account</b> and sign in with another Telegram account: the API key of this account is reused, so you only scan the QR code.</p>
+      <p class="dica"><b>Remove</b> signs that account out of TeleDisk on this computer and deletes its local data. Its files stay in its Telegram channel: sign in again to get them back.</p>
     </div>
   </section>
 
