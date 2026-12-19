@@ -29,6 +29,7 @@ The Electron version (0.11.x and older) is on branch `javascript-edition`.
 
 ## History
 
+- **0.13.2 beta**: the index lookup also reads the pinned backup (Telegram's search can lag minutes behind; a new computer that missed the latest backup merged an incomplete index). New `teledisk-server` (headless, `server/`) with `set tg-port 80` for networks that block MTProto on 443.
 - **0.13.1 beta**: Settings › Updates has a **Restart and update** button (before, it was only in the banner on the Drive screen).
 
 - **0.13.0 beta**: **Sync** and **folders = private channels** ported from the JavaScript edition (`core/src/sync.rs`,
