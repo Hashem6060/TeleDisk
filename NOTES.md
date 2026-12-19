@@ -1,33 +1,39 @@
-# TeleDisk: development notes (v0.10.0 beta)
+# TeleDisk: development notes (v0.12.0 beta, Rust)
 
-Overview, download, and build instructions: see [README.md](README.md).
+Overview, download, and build instructions: see [README.md](README.md). Code map and rules for contributors: [CLAUDE.md](CLAUDE.md).
+The Electron version (0.11.x and older) is on branch `javascript-edition`.
 
 ## Important code rules
 
-- Never use `fs.*Sync` on drive letters in the main process: it serves the drive's files itself, and a synchronous
-  call freezes everything (deadlock). Use `fs.promises`.
-- Public releases carry **no** Telegram API key: each user enters their own on the first start (`Engine.salvarChaveApi`,
-  saved in config as `apiId` + encrypted `apiHash`). `src/api-key.dat` (`node build/set-api-key.js <api_id> <api_hash>`) is
-  only for private builds, **never goes into the repository** and the release workflow fails if it exists. Never use keys of
-  official Telegram apps.
+- Never do blocking file I/O on the mounted drive or folder from the app process: it serves the drive itself, and a
+  blocking call can freeze everything (deadlock). Checks on the mount point go through `mount.rs` with a timeout.
+- Public releases carry **no** Telegram API key: each user enters their own on the first start (`Engine::salvar_chave_api`,
+  saved in config as `apiId` + sealed `apiHash`). Never use keys of official Telegram apps.
 - No personal data in the published app: phone number examples are always `+1 555 000 0000`.
-- `vendor/rclone.exe` and `vendor/winfsp.msi` are bundled into the .exe but are not kept in git.
-- App data: installed → `%APPDATA%\teledisk\data`; portable → `TeleDisk-data` next to the .exe
-  (`app.log` there helps with diagnostics).
+- `app/vendor/rclone.exe` and `app/vendor/winfsp.msi` are bundled into the Windows installer but are not kept in git.
+- App data: installed → the system's app data folder for `app.teledisk.desktop`
+  (`%APPDATA%\app.teledisk.desktop`, `~/.local/share/app.teledisk.desktop`, `~/Library/Application Support/app.teledisk.desktop`);
+  portable (a `portable` file next to the program) → `TeleDisk-data` beside it. `app.log` there helps with diagnostics.
+- Formats shared with the JavaScript edition must stay compatible (`core/tests/js_compat.rs`;
+  `node core/tests/make-js-fixtures.js <javascript-edition checkout>` regenerates the fixtures).
 
 ## Commands
 
-- `run.bat`: development mode
-- `npm test`: tests (sync, folders, login/cache, icons, and the real drive with fake storage; the last one needs WinFsp)
-- `build.bat`: builds `dist\TeleDisk-<version>-installer.exe` and `-portable.exe`
-- `npm run release` (or `-- minor`, `-- major`, `-- 1.2.3`, `-- current`): bumps the version, commits, tags `vX.Y.Z` and pushes.
-  GitHub Actions (`.github/workflows/release.yml`) then downloads rclone/WinFsp (pinned SHA-256), checks that no API key is
-  bundled, builds, and creates the Release with the installer, the portable
-  .exe, fixed-name copies (`TeleDisk-Installer.exe`, `TeleDisk-Portable.exe`) and `latest.yml` + `.blockmap` for the updater.
-- Automatic updates (`src/updater.js`): installed copies use electron-updater (GitHub provider, `latest.yml`); the portable .exe
-  only checks the latest release and links to it. Never publish a Release by hand without `latest.yml`.
+- `cargo run -p teledisk`: run the app
+- `cargo test -p teledisk-core` (add `-- --ignored` for the live Telegram and real-mount tests)
+- `cargo clippy --workspace -- -D warnings`
+- `cd app && npx @tauri-apps/cli@2 build`: installers
+- Release: bump `version` in `Cargo.toml`, commit, push tag `vX.Y.Z`. `.github/workflows/release.yml` downloads rclone/WinFsp
+  (pinned SHA-256), builds Windows/Linux/macOS and publishes the Release with fixed-name copies
+  (`TeleDisk-Installer.exe`, `TeleDisk-Windows-Portable.zip`, `TeleDisk-Linux.deb`, `TeleDisk-Linux.AppImage`, `TeleDisk-macOS.dmg`).
 
 ## History
+
+- **0.12.0 beta**: **rewritten in Rust with Tauri**; runs on Windows, Linux and macOS. ~8 MB program, ~30 MB of memory in the
+  tray. Same channel, index, backup and encryption formats as 0.11. New: Linux (FUSE folder) and macOS (NFS folder) mounts,
+  secrets sealed with a key in the OS keychain, a clear message when the TeleDisk channel was deleted or left. Not ported yet:
+  chat sync, folders = private channels (bookkeeping kept), thumbnail preloading, the loading cache, self-update.
+  The Electron version moved to branch `javascript-edition`.
 
 - **0.11.0 beta**: **automatic updates** from GitHub Releases, built and published by GitHub Actions on every version tag.
   Fixes: move/copy could delete their own source. Speed: background index saves, batched deletes, cached stats, the window is

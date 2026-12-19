@@ -9,7 +9,10 @@ original license before distributing this project.
 
 Third-party components keep their own licenses:
 
-- rclone: MIT (`vendor/LICENSE-rclone.txt`)
-- WinFsp: GPLv3 with FLOSS exception (`vendor/LICENSE-winfsp.txt`)
-- GramJS: MIT
-- Electron: MIT
+- rclone: MIT (`app/vendor/LICENSE-rclone.txt`)
+- WinFsp (Windows): GPLv3 with FLOSS exception (`app/vendor/LICENSE-winfsp.txt`)
+- Tauri: MIT or Apache-2.0
+- grammers: MIT or Apache-2.0
+- The other Rust crates listed in `Cargo.lock` keep their own licenses (mostly MIT and/or Apache-2.0).
+
+The JavaScript edition (branch `javascript-edition`) also uses GramJS (MIT) and Electron (MIT).

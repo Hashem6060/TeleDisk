@@ -1,22 +1,43 @@
+# Tests and Clippy on Windows, Linux and macOS for every push to main and every pull request.
+# Installers are built by release.yml.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   check:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+
+      - name: Linux packages (WebKitGTK, tray, FUSE)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev fuse3
+
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: 22
-          cache: npm
-      # --ignore-scripts: no need to download the Electron binary for lint and unit tests
-      - run: npm ci --ignore-scripts
-      - run: npm run lint
-      # The Electron icon test and the real WinFsp/rclone drive test (npm test) need a desktop
-      # session with WinFsp installed, so only the protocol-level unit tests run here.
-      - run: npm run test:unit
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      # unit, JavaScript-edition compatibility and WebDAV tests (the live Telegram and real-mount tests are #[ignore])
+      - name: Tests
+        run: cargo test -p teledisk-core
+
+      - name: Clippy
+        run: cargo clippy --workspace -- -D warnings

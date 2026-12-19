@@ -1,6 +1,9 @@
-// Regenerates js-compat.json from the JS implementation (run from the repo root: node rust/core/tests/make-js-fixtures.js).
-const cifra = require('../../../src/cifra');
-const { mesclarIndices } = require('../../../src/sync');
+// Regenerates js-compat.json from the JavaScript edition (branch javascript-edition).
+// Usage: node core/tests/make-js-fixtures.js <path to a checkout of javascript-edition>
+const path = require('path');
+const js = path.resolve(process.argv[2] || '../TeleDisk-js');
+const cifra = require(path.join(js, 'src/cifra'));
+const { mesclarIndices } = require(path.join(js, 'src/sync'));
 const zlib = require('zlib');
 const { chave, cofre } = cifra.criarCofre('senha-Ç-teste'); // non-ASCII: checks NFC + UTF-8
 const plain = Buffer.from(Array.from({ length: 70000 }, (_, i) => (i * 7) % 256));

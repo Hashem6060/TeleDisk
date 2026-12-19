@@ -4518,7 +4518,7 @@ dependencies = [
 
 [[package]]
 name = "teledisk"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -4534,7 +4534,7 @@ dependencies = [
 
 [[package]]
 name = "teledisk-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
