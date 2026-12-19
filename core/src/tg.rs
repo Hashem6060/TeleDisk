@@ -653,6 +653,22 @@ impl Tg {
                 break; // the names of old versions are only looked up when there is no current backup
             }
         }
+        // Telegram's search can lag minutes behind new messages, and a computer that misses the latest
+        // backup would merge an incomplete index. Every backup pins itself: the pinned one counts too.
+        if let Ok(r) = self.client.invoke(&tl::functions::channels::GetMessages { channel: self.input_canal()?, id: vec![tl::enums::InputMessage::Pinned] }).await {
+            for m in mensagens_de(r) {
+                let tl::enums::Message::Message(msg) = &m else { continue };
+                let nome = nome_arquivo(&m);
+                if !nome.as_deref().is_some_and(|n| n == INDEX_FILE_NAME || LEGACY_INDEX_NAMES.contains(&n)) {
+                    continue;
+                }
+                if melhor.as_ref().is_none_or(|(id, _)| (msg.id as i64) > *id) {
+                    if let Some(md) = midia_da_mensagem(&m, None) {
+                        melhor = Some((msg.id as i64, md));
+                    }
+                }
+            }
+        }
         let Some((id, md)) = melhor else { return Ok(None) };
         if conhecido == Some(id) {
             return Ok(Some((id, None)));
