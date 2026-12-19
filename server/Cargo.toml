@@ -1,0 +1,19 @@
+[package]
+name = "teledisk-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TeleDisk without a window, for servers (Linux; also runs on Windows and macOS)"
+
+[[bin]]
+name = "teledisk-server"
+path = "src/main.rs"
+
+[dependencies]
+teledisk-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util"] }
+serde_json = "1"
+anyhow = "1"
+dirs = "5"
+qrcode = { version = "0.14", default-features = false }
+rpassword = "7"

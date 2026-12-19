@@ -1,0 +1,18 @@
+# TeleDisk drive as a service, for one user:  sudo systemctl enable --now teledisk@<user>
+# Sign in first, as that user:                teledisk-server login
+[Unit]
+Description=TeleDisk (Telegram as a drive) for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=%i
+ExecStart=/usr/local/bin/teledisk-server run
+Restart=on-failure
+RestartSec=10
+# unmounting and saving the index can take a moment
+TimeoutStopSec=90
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

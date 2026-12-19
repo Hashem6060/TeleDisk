@@ -605,7 +605,7 @@ impl Engine {
                         if let Ok(code) = qrcode::QrCode::new(url.as_bytes()) {
                             let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(320, 320).quiet_zone(true).build();
                             let data = format!("data:image/svg+xml;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, svg));
-                            me.st.lock().unwrap().qr = Some(json!({ "dataUrl": data, "expires": expires }));
+                            me.st.lock().unwrap().qr = Some(json!({ "dataUrl": data, "expires": expires, "url": url }));
                             me.emit();
                         }
                     },
