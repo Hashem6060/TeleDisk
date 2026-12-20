@@ -670,8 +670,10 @@ impl Tg {
             }
         }
         let Some((id, md)) = melhor else { return Ok(None) };
-        if conhecido == Some(id) {
-            return Ok(Some((id, None)));
+        // Message ids only grow: a backup older than the one already merged or saved here (search or the
+        // pin lagging behind) must not be merged, or its missing files would read as deletions.
+        if let Some(k) = conhecido.filter(|&k| id <= k) {
+            return Ok(Some((k, None)));
         }
         let mut it = self.client.iter_download(&Baixavel(md));
         let mut buf = Vec::new();
