@@ -5,7 +5,7 @@
 
 Use Telegram as an **unlimited disk**: a drive letter on Windows, a folder on Linux and macOS, with everything stored in a private channel of your own account.
 
-This is the **Rust version** (about 8 MB instead of ~250 MB, ~30 MB of memory in the tray). The older Electron version lives on the [`javascript-edition`](https://github.com/Hashem6060/TeleDisk/tree/javascript-edition) branch.
+This is the **Rust version** (about 8 MB instead of ~250 MB, ~30 MB of memory in the tray).
 
 ### Download
 | System | File |
@@ -18,7 +18,7 @@ This is the **Rust version** (about 8 MB instead of ~250 MB, ~30 MB of memory in
 
 **Updates:** on Windows the installed and the portable version update themselves from now on (in the background; the update installs when you quit TeleDisk or click **Restart and update**). On Linux and macOS TeleDisk tells you when there is a new version.
 
-**Coming from the Electron version (0.11.x, "JavaScript edition")?** It does not update itself to this version: install this one, sign in again, and it finds the same TeleDisk channel and your files. Uninstall the old one afterwards (your files stay on Telegram).
+**Coming from the old Electron version (0.11.x)?** It does not update itself to this version: install this one, sign in again, and it finds the same TeleDisk channel and your files. Uninstall the old one afterwards (your files stay on Telegram).
 
 **New in 0.13:** chat import (**Sync** tab: Saved Messages, groups and channels into `\Telegram\<chat>`), **folders = private channels** (your private channels show up as folders, new folders become channels), and moving or copying files between folders **forwards** them on Telegram: instant, nothing is downloaded or uploaded again.
 

@@ -1,5 +1,5 @@
 //! The Rust version must read what the JS version writes (same channel, same index, same encryption).
-//! Fixtures come from tests/make-js-fixtures.js, which runs the JS implementation.
+//! Fixtures were made by the JS implementation (old Electron edition, now retired) and are kept frozen.
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::Value;
 use teledisk_core::{cifra, index, merge};

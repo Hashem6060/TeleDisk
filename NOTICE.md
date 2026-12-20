@@ -15,4 +15,3 @@ Third-party components keep their own licenses:
 - grammers: MIT or Apache-2.0
 - The other Rust crates listed in `Cargo.lock` keep their own licenses (mostly MIT and/or Apache-2.0).
 
-The JavaScript edition (branch `javascript-edition`) also uses GramJS (MIT) and Electron (MIT).

@@ -1,7 +1,7 @@
 # TeleDisk: development notes (v0.12.0 beta, Rust)
 
 Overview, download, and build instructions: see [README.md](README.md). Code map and rules for contributors: [CLAUDE.md](CLAUDE.md).
-The Electron version (0.11.x and older) is on branch `javascript-edition`.
+The Electron version (0.11.x and older) is retired: its branch and the releases before 0.14.0 were removed.
 
 ## Important code rules
 
@@ -14,8 +14,7 @@ The Electron version (0.11.x and older) is on branch `javascript-edition`.
 - App data: installed → the system's app data folder for `app.teledisk.desktop`
   (`%APPDATA%\app.teledisk.desktop`, `~/.local/share/app.teledisk.desktop`, `~/Library/Application Support/app.teledisk.desktop`);
   portable (a `portable` file next to the program) → `TeleDisk-data` beside it. `app.log` there helps with diagnostics.
-- Formats shared with the JavaScript edition must stay compatible (`core/tests/js_compat.rs`;
-  `node core/tests/make-js-fixtures.js <javascript-edition checkout>` regenerates the fixtures).
+- Data written by the old JavaScript edition must still be read (`core/tests/js_compat.rs`, frozen fixtures in `core/tests/fixtures`).
 
 ## Commands
 
@@ -53,7 +52,7 @@ The Electron version (0.11.x and older) is on branch `javascript-edition`.
   hidden PowerShell script waits for the process to exit, then runs the installer with `/S` or swaps `TeleDisk.exe`
   (the old one is kept as `TeleDisk.exe.old` and removed on the next start). Never rename the release files: the updater looks
   for those names. The installer installs WinFsp if missing (`app/windows/hooks.nsh`).
-  The Electron version moved to branch `javascript-edition`.
+  The Electron version moved to branch `javascript-edition` (removed later, with the releases before 0.14.0).
 
 - **0.11.0 beta**: **automatic updates** from GitHub Releases, built and published by GitHub Actions on every version tag.
   Fixes: move/copy could delete their own source. Speed: background index saves, batched deletes, cached stats, the window is

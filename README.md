@@ -20,17 +20,11 @@
 
 <p align="center">
   <a href="https://github.com/Hashem6060/TeleDisk/releases/latest"><b>⬇ Download</b></a> ·
-  <a href="https://github.com/Hashem6060/TeleDisk/releases">All releases</a> ·
-  <a href="https://github.com/Hashem6060/TeleDisk/tree/javascript-edition">JavaScript edition</a>
+  <a href="https://github.com/Hashem6060/TeleDisk/releases">All releases</a>
 </p>
 
 > [!WARNING]
 > **Beta: only put files here that you can afford to lose.** TeleDisk is still being tested and may have bugs nobody has found yet. Do not use it as the only copy of anything important. Telegram was not designed as a backup service.
-
-> [!NOTE]
-> This is the **Rust version** of TeleDisk. The original Electron (JavaScript) version, Windows only, lives on the
-> [`javascript-edition`](https://github.com/Hashem6060/TeleDisk/tree/javascript-edition) branch. Both use the same
-> channel format, so you can switch between them with the same account.
 
 ---
 
@@ -38,7 +32,6 @@
 - [Download](#download)
 - [What it is](#what-it-is)
 - [Features](#features)
-- [Rust version vs JavaScript edition](#rust-version-vs-javascript-edition)
 - [How it works](#how-it-works)
 - [The Telegram API key](#the-telegram-api-key)
 - [FAQ](#faq)
@@ -98,23 +91,7 @@ Premium). TeleDisk splits larger files into parts automatically, so for you it i
 - **System tray:** closing the window keeps the drive mounted. Start with the computer is optional.
 - **Log file** (`app.log` in the data folder) for diagnostics.
 
-Not in this version yet (they are in the JavaScript edition): thumbnail preloading and the loading cache.
-
-## Rust version vs JavaScript edition
-
-| | JavaScript edition (Electron) | Rust version (Tauri) |
-|---|---|---|
-| Systems | Windows | Windows, Linux, macOS |
-| Program size | ~250 MB | ~8 MB |
-| Memory in the tray | ~450 MB (measured once) | ~30 MB |
-| Memory with the window open | (same) | ~340 MB (mostly the system's WebView) |
-| Self-update | Windows | Windows (installed and portable); Linux/macOS: notice + link |
-| Chat sync, folders = channels | yes | yes |
-| Thumbnail preloading, loading cache | yes | not yet |
-
-Both read and write the same formats (index, pinned backup, 3-way merge, encryption), checked by tests in
-`core/tests/js_compat.rs` against output of the JavaScript code. Their data folders are separate, so both can be installed side by side
-(do not mount both at the same time on the same drive letter).
+Not yet: thumbnail preloading and the loading cache.
 
 ## How it works
 

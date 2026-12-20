@@ -2,7 +2,7 @@
 
 Rust + Tauri app (Windows, Linux, macOS) that mounts a Telegram private channel as a drive (Windows) or folder (Linux/macOS).
 Read [NOTES.md](NOTES.md) for the code rules and version history, [README.md](README.md) for the overview.
-The older Electron version is on branch `javascript-edition`; both must keep reading and writing the same formats.
+The old Electron version (0.11.x) is retired; its branch and releases were removed. Data it wrote must still be read.
 
 ## Map
 - `core/src/engine.rs` — wires everything: config (camelCase JSON, secrets sealed), login flow, index load/merge/backup, timers, mount; `state()` is what the UI shows.
@@ -24,7 +24,7 @@ The older Electron version is on branch `javascript-edition`; both must keep rea
 - Never publish a Telegram api_id/api_hash: public builds carry no key; each user enters their own.
 - Identifiers and comments are partly Portuguese (`pastas` = folders, `cifra` = encryption, `envio` = upload, `cofre` = vault); keep names, write new comments in English.
 - `state()` runs several times a second: keep it cheap.
-- Formats shared with the JS edition (index, backup caption `#teledisk-v1`, encryption, merge) must not change without updating both; `core/tests/js_compat.rs` checks them.
+- Formats written by the old JS edition (index, backup caption `#teledisk-v1`, encryption, merge) must keep being read; `core/tests/js_compat.rs` checks them against frozen fixtures.
 - Orphan message deletes are batched (~300 ms); wait with `aguardar_orfas()`.
 - Closing the window destroys it (the app lives in the tray); code that uses the window must handle it missing.
 - `cargo test -p teledisk-core` and `cargo clippy --workspace -- -D warnings` must pass.

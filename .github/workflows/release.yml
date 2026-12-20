@@ -139,17 +139,3 @@ jobs:
           else
             gh release create "$TAG" out/* --title "TeleDisk $v (beta)" --notes-file notes.md --latest
           fi
-
-      # Older releases are the Electron version: label them so the Releases page is clear.
-      - name: Label the JavaScript edition releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release list --limit 100 --json tagName,name --jq '.[] | "\(.tagName)\t\(.name)"' |
-          while IFS=$'\t' read -r t name; do
-            case "$name" in *"JavaScript edition"*) continue ;; esac
-            # tags before v0.12.0 are the Electron version
-            if [ "$(printf '%s\n' "$t" v0.12.0 | sort -V | head -1)" = "$t" ] && [ "$t" != v0.12.0 ]; then
-              gh release edit "$t" --title "TeleDisk ${t#v} - JavaScript edition (old Electron version, Windows only)"
-            fi
-          done
