@@ -43,6 +43,9 @@ pub struct Config {
     pub pasta_cache: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_backup_msg_id: Option<i64>,
+    /// The channel was once cleared of old index backups and "pinned" notices (see `limpar_canal`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub canal_limpo: bool,
     /// Sealed master key of the file encryption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chave_cifra: Option<String>,
@@ -886,9 +889,27 @@ impl Engine {
         self.gravar_base(&json);
         if let Some(a) = antigo.filter(|a| *a != id) {
             let _ = tg.apagar_mensagens(&[a], None).await;
+            self.limpar_canal(&tg, a).await;
         }
         self.log(format!("Index saved to Telegram (rev {rev})."));
         Ok(())
+    }
+
+    /// Deletes index backups older than `antes` (the one this save replaced) and, once, the old
+    /// "pinned a message" notices. Backups newer than `antes` may be another computer's latest: kept.
+    async fn limpar_canal(&self, tg: &Tg, antes: i64) {
+        let tudo = !self.config.lock().unwrap().canal_limpo;
+        let Ok(ids) = tg.lixo_do_canal(antes, tudo).await else { return };
+        if !ids.is_empty() && tg.apagar_mensagens(&ids, None).await.is_err() {
+            return;
+        }
+        if tudo {
+            self.config.lock().unwrap().canal_limpo = true;
+            self.save_config();
+            if !ids.is_empty() {
+                self.log(format!("Channel tidied: {} old index backup(s) and \"pinned\" notice(s) deleted.", ids.len()));
+            }
+        }
     }
 
     fn iniciar_timers(&self) {

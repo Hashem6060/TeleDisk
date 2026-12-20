@@ -597,11 +597,68 @@ impl Tg {
             envio.escrever(Bytes::copy_from_slice(pedaco)).await?;
         }
         let r = envio.concluir(&format!("{CHANNEL_MARK} index rev {}", json.rev)).await?;
-        let _ = self
+        if let Ok(u) = self
             .client
             .invoke(&tl::functions::messages::UpdatePinnedMessage { silent: true, unpin: false, pm_oneside: false, peer: self.peer_canal()?, id: r.msg_id as i32 })
-            .await;
+            .await
+        {
+            // the pin stays; only its "pinned a message" notice goes (one per save would pile up)
+            let avisos: Vec<i64> = updates_list(&u)
+                .iter()
+                .filter_map(|x| match x {
+                    tl::enums::Update::NewChannelMessage(n) => Some(&n.message),
+                    _ => None,
+                })
+                .filter(|m| aviso_de_fixar(m))
+                .map(|m| m.id() as i64)
+                .collect();
+            let _ = self.apagar_mensagens(&avisos, None).await;
+        }
         Ok(r.msg_id)
+    }
+
+    /// Ids of index backups older than `antes` (left behind when two computers saved at the same
+    /// moment). `tudo` also reads the whole channel for old "pinned a message" notices (once).
+    /// Never a file: only backups (by their file name) and pin notices.
+    pub async fn lixo_do_canal(&self, antes: i64, tudo: bool) -> Result<Vec<i64>> {
+        let peer = self.peer_canal()?;
+        let backup = |m: &tl::enums::Message| m.id() < antes as i32 && nome_arquivo(m).is_some_and(|n| n == INDEX_FILE_NAME || LEGACY_INDEX_NAMES.contains(&n.as_str()));
+        let mut ids = vec![];
+        let mut offset = 0i32;
+        loop {
+            let r = if tudo {
+                self.pedir(&tl::functions::messages::GetHistory { peer: peer.clone(), offset_id: offset, offset_date: 0, add_offset: 0, limit: 100, max_id: 0, min_id: 0, hash: 0 }).await?
+            } else {
+                self.pedir(&tl::functions::messages::Search {
+                    peer: peer.clone(),
+                    q: INDEX_FILE_NAME.into(),
+                    from_id: None,
+                    saved_peer_id: None,
+                    saved_reaction: None,
+                    top_msg_id: None,
+                    filter: tl::enums::MessagesFilter::InputMessagesFilterDocument,
+                    min_date: 0,
+                    max_date: 0,
+                    offset_id: offset,
+                    add_offset: 0,
+                    limit: 100,
+                    max_id: 0,
+                    min_id: 0,
+                    hash: 0,
+                })
+                .await?
+            };
+            let msgs = mensagens_de(r);
+            let Some(menor) = msgs.iter().map(|m| m.id()).min() else { break };
+            ids.extend(msgs.iter().filter(|m| backup(m) || (tudo && aviso_de_fixar(m))).map(|m| m.id() as i64));
+            if offset != 0 && menor >= offset {
+                break;
+            }
+            offset = menor;
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(ids)
     }
 
     /// Finds the most recent index backup. If it is `conhecido` (known), nothing is downloaded.
@@ -741,6 +798,11 @@ fn documento(m: &tl::enums::Message) -> Option<&tl::types::Document> {
         },
         _ => None,
     }
+}
+
+/// A "pinned a message" notice.
+fn aviso_de_fixar(m: &tl::enums::Message) -> bool {
+    matches!(m, tl::enums::Message::Service(x) if matches!(x.action, tl::enums::MessageAction::PinMessage))
 }
 
 fn nome_arquivo(m: &tl::enums::Message) -> Option<String> {
