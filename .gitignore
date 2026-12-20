@@ -21,3 +21,5 @@ data/
 
 # local settings
 .claude/
+target-android/
+target-linux/

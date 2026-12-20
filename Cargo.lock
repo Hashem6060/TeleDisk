@@ -4886,6 +4886,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "teledisk-android"
+version = "0.14.3"
+dependencies = [
+ "anyhow",
+ "jni 0.21.1",
+ "serde_json",
+ "teledisk-core",
+ "tokio",
+]
+
+[[package]]
 name = "teledisk-core"
 version = "0.14.3"
 dependencies = [

@@ -253,7 +253,7 @@ impl Engine {
                 log_externo: Mutex::new(None),
             }
         });
-        if !e.cofre.no_chaveiro {
+        if !e.cofre.no_chaveiro && !cfg!(target_os = "android") {
             e.log("No system keychain found: the login is protected by a key file in the data folder.".into());
         }
         e.index.lock().unwrap().load();
@@ -344,6 +344,13 @@ impl Engine {
     }
 
     /// Who is signed in and where the drive is: for the account list (cheap).
+    /// Port and token of the local WebDAV server (for a client in this app, e.g. Android's documents provider).
+    pub fn webdav_local(&self) -> Option<(u16, String)> {
+        let s = self.server.lock().unwrap().clone()?;
+        let port = *s.port.lock().unwrap();
+        Some((port, s_token(&s)))
+    }
+
     pub fn resumo(&self) -> Value {
         let (status, user, uid) = {
             let st = self.st.lock().unwrap();
@@ -742,7 +749,8 @@ impl Engine {
         self.set_status("conectado");
         self.iniciar_servidor().await?;
         self.iniciar_timers();
-        if self.config.lock().unwrap().auto_mount != Some(false) {
+        // Android: no drive to mount; the app's documents provider reads the local server instead
+        if !cfg!(target_os = "android") && self.config.lock().unwrap().auto_mount != Some(false) {
             let e = self.eu();
             tokio::spawn(async move {
                 if let Err(x) = e.montar(None).await {

@@ -17,6 +17,7 @@ The old Electron version (0.11.x) is retired; its branch and releases were remov
 - `core/src/pastas.rs` — folders = private channels (`meta.pastas`); moving files between folders forwards the messages. `core/src/sync.rs` — chat import into `\Telegram` (`meta.sync.chats`).
 - Never hold the index lock while calling `log`/`emit` (they read the index for the state → deadlock).
 - `app/src/main.rs` — Tauri shell: tray, window, `chamar(nome, args)` dispatches every `window.api` call (`app/ui/api.js`).
+- `android/` — the Android app: `native/` (Rust JNI crate `teledisk-android`: one `Engine` per process, JSON in/out), Kotlin in `app/src/main/java/app/teledisk/android/`: `TeleDiskProvider` (DocumentsProvider: TeleDisk in the Files app like Google Drive; ids are drive paths, it talks to the engine's local WebDAV server through `Dav`), `MotorService` (foreground service), `MainActivity` (API key + sign-in). Build: `android/build-native.sh` (cargo-ndk) then `./gradlew assembleRelease`; release signing from `android/keystore.properties` or `TELEDISK_*` env (never in the repo).
 - `app/ui/` — the UI (HTML/CSS/JS from the JS edition's `renderer/`; strict CSP: no inline scripts or style attributes).
 
 ## Rules

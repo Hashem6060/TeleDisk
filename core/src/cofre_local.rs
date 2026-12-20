@@ -25,6 +25,9 @@ pub struct CofreLocal {
 impl CofreLocal {
     /// Loads (or creates) the key. `conta` separates installs (e.g. a portable copy) in the keychain.
     pub fn abrir(data_dir: &Path, conta: &str) -> Result<Self> {
+        #[cfg(target_os = "android")]
+        let _ = conta; // the key file sits in the app's private storage, which no other app can read
+        #[cfg(not(target_os = "android"))]
         if std::env::var_os("TELEDISK_SEM_CHAVEIRO").is_none() {
             if let Ok(k) = Self::do_chaveiro(conta) {
                 return Ok(CofreLocal { key: k, no_chaveiro: true });
@@ -35,11 +38,15 @@ impl CofreLocal {
 
     /// Removes the key of a data folder that was deleted (nothing it sealed can be opened anymore).
     pub fn esquecer(conta: &str) {
+        #[cfg(target_os = "android")]
+        let _ = conta;
+        #[cfg(not(target_os = "android"))]
         if let Ok(e) = keyring::Entry::new(SERVICE, conta) {
             let _ = e.delete_credential();
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn do_chaveiro(conta: &str) -> Result<[u8; 32]> {
         let e = keyring::Entry::new(SERVICE, conta)?;
         match e.get_password() {
