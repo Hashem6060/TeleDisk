@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 teledisk-core = { path = "../../core" }
-jni = "0.21"
+jni = "0.22"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }
 serde_json = "1"
 anyhow = "1"
