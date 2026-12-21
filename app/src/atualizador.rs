@@ -218,7 +218,7 @@ impl Atualizador {
     fn extrair_exe(&self, zip: &Path) -> Result<PathBuf> {
         let mut z = zip::ZipArchive::new(std::fs::File::open(zip)?)?;
         let nome = (0..z.len())
-            .filter_map(|i| z.by_index(i).ok().map(|f| f.name().to_string()))
+            .filter_map(|i| z.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string())))
             .find(|n| n.rsplit('/').next().is_some_and(|b| b.eq_ignore_ascii_case("TeleDisk.exe")))
             .context("TeleDisk.exe is not in the portable zip")?;
         let destino = self.pasta.join("TeleDisk.exe.new");
@@ -274,5 +274,25 @@ mod tests {
         assert_eq!(comparar("0.12.0", "v0.12.0"), Equal);
         assert_eq!(comparar("v0.12.1", "0.13.0"), Less);
         assert_eq!(comparar("v1.0", "0.99.99"), Greater);
+    }
+
+    #[test]
+    fn exe_do_zip() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("td-zip-teste-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let arq = dir.join("p.zip");
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&arq).unwrap());
+        let op = zip::write::SimpleFileOptions::default();
+        w.start_file("TeleDisk/LEIA.txt", op).unwrap();
+        w.write_all(b"x").unwrap();
+        w.start_file("TeleDisk/TeleDisk.exe", op).unwrap();
+        w.write_all(b"programa").unwrap();
+        w.finish().unwrap();
+        let a = super::Atualizador::new("0.1.0", true, &dir, |_| {}, || {});
+        std::fs::create_dir_all(&a.pasta).unwrap();
+        let exe = a.extrair_exe(&arq).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"programa");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

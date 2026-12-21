@@ -1,5 +1,6 @@
 # Dependabot: weekly pull requests that update dependencies (and right away for security fixes).
 # Related updates are grouped so each week brings a few pull requests, not dozens.
+# New major versions (which usually need code changes) are not proposed; security fixes still are.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -7,6 +8,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
     groups:
       rust:
         patterns: ['*']
@@ -17,6 +21,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
     groups:
       android:
         patterns: ['*']
