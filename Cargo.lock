@@ -5102,7 +5102,7 @@ dependencies = [
 
 [[package]]
 name = "teledisk"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "teledisk-android"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5142,7 +5142,7 @@ dependencies = [
 
 [[package]]
 name = "teledisk-core"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -5179,7 +5179,7 @@ dependencies = [
 
 [[package]]
 name = "teledisk-server"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",

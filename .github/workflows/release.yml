@@ -161,9 +161,11 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Publishes once Windows, Linux and Android are built, even if the Mac build failed or GitHub had no Mac
+  # free (it happens): re-running the failed Mac job later runs this again and adds the .dmg to the release.
   publish:
     needs: [build, android]
-    if: github.event.inputs.tag != '' || github.ref_type == 'tag'
+    if: always() && needs.android.result == 'success' && (github.event.inputs.tag != '' || github.ref_type == 'tag')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -173,6 +175,13 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: Windows and Linux are there
+        run: |
+          ls -l out
+          for f in TeleDisk-Installer.exe TeleDisk-Windows-Portable.zip TeleDisk-Linux.deb TeleDisk-Linux.AppImage TeleDisk-Android.apk; do
+            [ -f "out/$f" ] || { echo "::error::$f was not built"; exit 1; }
+          done
+          [ -f out/TeleDisk-macOS.dmg ] || echo "::warning::No macOS build this time: re-run the failed macOS job to add it to the release."
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
