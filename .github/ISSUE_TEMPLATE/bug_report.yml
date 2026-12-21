@@ -1,0 +1,44 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste your api_hash, login codes, passwords or the session file.**
+        Security problems go to the [private report](https://github.com/Hashem6060/TeleDisk/security/advisories/new) instead.
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: System
+      options: [Windows (installed), Windows (portable), Linux (.deb), Linux (AppImage), macOS, Android]
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: TeleDisk version
+      description: Shown in Settings › Updates.
+      placeholder: e.g. 0.15.0
+    validations:
+      required: true
+  - type: textarea
+    id: oque
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The relevant lines from the Log screen. Check that they contain nothing private.
+      render: text

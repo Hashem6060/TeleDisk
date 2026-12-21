@@ -128,7 +128,7 @@ function renderResto(s, logado) {
   $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${s.previas.arquivos.toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderCifra(s.cifra);
-  renderAtualizacao(s.atualizacao, s.versao);
+  renderAtualizacao(s.atualizacao, s.versao, s.plataforma === 'android');
 
   renderStatus(s, logado);
   renderAtividade(s.activity);
@@ -313,24 +313,31 @@ $('btSalvarChave').onclick = async () => {
 for (const id of ['apiId', 'apiHash']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btSalvarChave').click(); });
 
 // ---------- updates ----------
-function renderAtualizacao(u, versao) {
+// the phone app installs updates through Android's installer: no restart, no drive to unmount
+let atualizaNoCelular = false;
+function renderAtualizacao(u, versao, celular) {
+  atualizaNoCelular = celular;
   $('infoVersao').textContent = versao ? `You have TeleDisk ${versao}.` : '';
   const pronta = u && u.estado === 'pronto', disponivel = u && u.estado === 'disponivel';
   $('avisoAtualizacao').classList.toggle('oculto', !(pronta || disponivel));
   $('btAtualizarAgora').classList.toggle('oculto', !pronta);
   $('btBaixarAtualizacao').classList.toggle('oculto', !disponivel);
   $('btInstalarAtualizacao').classList.toggle('oculto', !pronta);
-  if (pronta) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is ready. Restart to update (the drive is unmounted for a moment), or it installs the next time you quit TeleDisk.`;
-  else if (disponivel) $('txtAtualizacao').textContent = `TeleDisk ${u.nova} is available. Download it from the Releases page.`;
+  for (const id of ['btAtualizarAgora', 'btInstalarAtualizacao']) $(id).textContent = celular ? 'Install update' : 'Restart and update';
+  if (pronta) $('txtAtualizacao').textContent = celular ? `TeleDisk ${u.nova} is downloaded and ready to install.`
+    : `TeleDisk ${u.nova} is ready. Restart to update (the drive is unmounted for a moment), or it installs the next time you quit TeleDisk.`;
+  else if (disponivel) $('txtAtualizacao').textContent = celular ? `TeleDisk ${u.nova} is available. Tap Download (it is about 15 MB).`
+    : `TeleDisk ${u.nova} is available. Download it from the Releases page.`;
   $('btVerificarAtualizacao').disabled = !u || ['verificando', 'baixando'].includes(u.estado);
   $('infoAtualizacao').textContent = !u ? 'Automatic updates only work in the installed or portable app, not in development mode.'
     : { verificando: 'Checking for updates...', atual: 'You have the latest version. TeleDisk checks for updates on its own every few hours.', baixando: `Downloading TeleDisk ${u.nova}... ${u.progresso}%`,
-      pronto: `TeleDisk ${u.nova} is downloaded and ready. Click Restart and update, or it installs the next time you quit TeleDisk.`, disponivel: `TeleDisk ${u.nova} is available to download.`,
+      pronto: celular ? `TeleDisk ${u.nova} is downloaded. Tap Install update.` : `TeleDisk ${u.nova} is downloaded and ready. Click Restart and update, or it installs the next time you quit TeleDisk.`,
+      disponivel: celular ? `TeleDisk ${u.nova} is available. On mobile data it is only downloaded when you tap Download.` : `TeleDisk ${u.nova} is available to download.`,
       erro: `Could not check for updates: ${u.erro || 'unknown error'}. It will try again later.`, parado: 'TeleDisk checks for updates shortly after it starts.' }[u.estado] || '';
 }
 $('btVerificarAtualizacao').onclick = () => chamar($('btVerificarAtualizacao'), 'atualizacaoVerificar');
 async function instalarAtualizacao(bt) {
-  if (!confirm('Restart TeleDisk now to install the update? The drive is unmounted and mounted again by the new version.')) return;
+  if (!atualizaNoCelular && !confirm('Restart TeleDisk now to install the update? The drive is unmounted and mounted again by the new version.')) return;
   await chamar(bt, 'atualizacaoInstalar');
 }
 $('btAtualizarAgora').onclick = () => instalarAtualizacao($('btAtualizarAgora'));

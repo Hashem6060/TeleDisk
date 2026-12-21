@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- updates itself from the GitHub Releases page (Atualizador.kt) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- downloads updates on Wi-Fi only, unless asked -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- allowBackup off: the login is sealed with a key file in the app's private storage -->
     <application
@@ -34,6 +38,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the TeleDisk drive (Telegram storage) available in the system Files app" />
         </service>
+
+        <!-- the system installer's answer to an update (Atualizador.kt) -->
+        <receiver android:name=".Instalacao" android:exported="false" />
+        <!-- after an update: keep the drive available again -->
+        <receiver android:name=".Atualizado" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- TeleDisk in the Files app and in every app's file picker, like Google Drive -->
         <provider

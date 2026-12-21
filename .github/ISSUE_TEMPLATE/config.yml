@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem (privately)
+    url: https://github.com/Hashem6060/TeleDisk/security/advisories/new
+    about: Never in a public issue. Only the maintainer sees it.
+  - name: Questions and ideas
+    url: https://github.com/Hashem6060/TeleDisk/discussions
+    about: Ask how something works, share tips, or suggest an idea.

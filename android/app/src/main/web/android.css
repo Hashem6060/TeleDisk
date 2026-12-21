@@ -42,7 +42,6 @@ body.android #abas, body.android #passoQr { display: none !important; }
 
 /* settings that only mean something on a computer */
 body.android #telaOpcoes > .cartao:first-of-type,
-body.android #telaOpcoes > .cartao:has(#infoVersao),
 body.android #telaOpcoes > .cartao:last-of-type,
 body.android #btDados { display: none !important; }
 

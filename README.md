@@ -5,7 +5,7 @@
 <h1 align="center">TeleDisk</h1>
 
 <p align="center">
-  <b>Use Telegram as an unlimited disk, on Windows, Linux and macOS.</b><br>
+  <b>Use Telegram as an unlimited disk, on Windows, Linux, macOS and Android.</b><br>
   A drive in your file manager (e.g. <code>T:</code> on Windows, <code>~/TeleDisk</code> on Linux), with everything stored in a private channel of your own Telegram account.
 </p>
 
@@ -14,7 +14,7 @@
   <a href="https://github.com/Hashem6060/TeleDisk/releases/latest"><img src="https://img.shields.io/github/v/release/Hashem6060/TeleDisk?label=release&color=orange" alt="Latest release"></a>
   <a href="https://github.com/Hashem6060/TeleDisk/releases"><img src="https://img.shields.io/github/downloads/Hashem6060/TeleDisk/total?label=downloads&color=orange" alt="Downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Hashem6060/TeleDisk?label=license&color=orange" alt="License"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue" alt="Windows | Linux | macOS">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue" alt="Windows | Linux | macOS | Android">
   <img src="https://img.shields.io/badge/made%20with-Rust%20%2B%20Tauri-orange" alt="Rust + Tauri">
 </p>
 
@@ -61,7 +61,9 @@ The programs have no paid code-signing certificate: on Windows click **More info
 **Updates:** on Windows, both the installed and the portable version **update themselves**: TeleDisk checks GitHub
 shortly after it starts and every 6 hours, downloads the new version in the background (checking its SHA-256), and installs it
 when you quit TeleDisk, or right away with **Restart and update**. Settings › Updates shows the state and has a **Check for updates**
-button. On Linux and macOS it tells you when a new version exists, with a link to download it.
+button. On Android it updates itself too: it downloads the new APK (on Wi-Fi; on mobile data when you tap **Download**)
+and installs it when you tap **Install update** (the first time, Android asks you to allow TeleDisk to install apps).
+On Linux and macOS it tells you when a new version exists, with a link to download it.
 
 ### Android
 
@@ -214,6 +216,7 @@ cd app && npx @tauri-apps/cli@2 build          # installers (nsis / deb / AppIma
 - **Optional file encryption** with your own password: not even Telegram can open the contents.
 - **The program never asks for your account password**, only the Telegram code or your two-step password, if you have one.
 - **No telemetry** and no third-party server in the middle: your computer talks directly to Telegram.
+- **Found a security problem?** Report it privately, as explained in [SECURITY.md](SECURITY.md); please not in a public issue.
 
 ## License
 

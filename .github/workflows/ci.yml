@@ -1,4 +1,4 @@
-# Tests and Clippy on Windows, Linux and macOS for every push to main and every pull request.
+# Tests and Clippy on Windows, Linux and macOS, and an Android build, for every push to main and every pull request.
 # Installers are built by release.yml.
 name: CI
 
@@ -41,3 +41,26 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
+
+  # The Android app: Clippy on the engine for Android, then the debug APK (Kotlin and the web UI copy).
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Rust engine for Android
+        run: |
+          cargo install cargo-ndk --locked
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          CARGO_TARGET_DIR=target-android cargo ndk -t arm64-v8a -P 26 clippy -p teledisk-android -- -D warnings
+          bash android/build-native.sh debug
+      - name: Build the APK
+        run: cd android && ./gradlew assembleDebug --no-daemon

@@ -7,5 +7,6 @@ class TeleDiskApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Motor.iniciar(this)
+        Atualizador.iniciar(this)
     }
 }

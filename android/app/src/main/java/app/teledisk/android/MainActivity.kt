@@ -99,8 +99,13 @@ class MainActivity : Activity() {
             "abrirMeusArquivos" -> { ui.post { abrirMeusArquivos() }; true }
             "abrirLink" -> { ui.post { abrirLink(REPO) }; true }
             "abrirTelegramApi" -> { ui.post { abrirLink("https://my.telegram.org/apps") }; true }
-            "atualizacaoAbrir" -> { ui.post { abrirLink("$REPO/releases/latest") }; true }
-            "abrirDados", "atualizacaoVerificar", "atualizacaoInstalar", "escolherPastaCache", "instalarWinfsp" -> true
+            // updates: "Download" (shown on mobile data) downloads in the app, then "Install update"
+            "atualizacaoAbrir" -> { Atualizador.verificarAgora(true); true }
+            "atualizacaoVerificar" -> { Atualizador.verificarAgora(false); true }
+            "atualizacaoInstalar" -> runCatching { Atualizador.instalar(this) }.exceptionOrNull()?.let {
+                return JSONObject().put("ok", false).put("erro", it.message ?: "Error").toString()
+            } ?: true
+            "abrirDados", "escolherPastaCache", "instalarWinfsp" -> true
             else -> null
         }
         if (local != null) return JSONObject().put("ok", true).put("valor", JSONObject.NULL).toString()
@@ -109,8 +114,11 @@ class MainActivity : Activity() {
         when (nome) {
             // signed in: keep TeleDisk running for the Files app and My Files
             "estado" -> {
-                val s = runCatching { JSONObject(r).optJSONObject("valor")?.optString("status") }.getOrNull()
+                val o = runCatching { JSONObject(r) }.getOrNull()
+                val v = o?.optJSONObject("valor") ?: return r
+                val s = v.optString("status")
                 if (s == "conectado" || s == "montado") MotorService.ligar(this)
+                return o.put("valor", v.put("atualizacao", Atualizador.json())).toString()
             }
             "sair" -> MotorService.desligar(this)
         }
