@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const api = window.api;
 let estado = null;
 let telaAtual = 'unidade';
-let aba = 'qr';
+let aba = api.abaInicial || 'qr'; // the phone app starts on Phone: its own screen can't scan a QR code
 let qrPedido = false;
 
 const fmt = (b) => {
@@ -89,18 +89,19 @@ function renderResto(s, logado) {
   // drive panel
   const m = s.mounted;
   const win = s.plataforma === 'windows';
+  const android = s.plataforma === 'android'; // the phone app: no mount, the drive is in the Files app
   $('disco').classList.toggle('montado', !!m);
   const vol = s.volume || 'TeleDisk';
   if (document.activeElement !== $('nomeUnidade')) $('nomeUnidade').value = vol;
   $('lblNome').classList.toggle('oculto', !logado || s.plataforma === 'linux'); // FUSE on Linux has no drive name
   $('discoTitulo').textContent = m ? (win ? `${vol} (${m.letter}:)` : vol) : vol;
-  $('discoSub').textContent = m ? (win ? 'Mounted — open it from File Explorer like a regular drive' : `Mounted at ${m.letter}`) : (logado ? 'Ready to mount' : 'Disconnected');
+  $('discoSub').textContent = android ? (!logado ? 'Disconnected' : s.servidor ? 'Ready — open it in the Files app or in My Files' : 'Starting...') : m ? (win ? 'Mounted — open it from File Explorer like a regular drive' : `Mounted at ${m.letter}`) : (logado ? 'Ready to mount' : 'Disconnected');
   // Linux/macOS: the drive is a folder, not a letter
   $('lblLetra').classList.toggle('oculto', !win);
   $('lblPasta').classList.toggle('oculto', win);
   if (!win && document.activeElement !== $('pastaMontagem')) $('pastaMontagem').value = m ? m.letter : (s.pastaMontagem || '');
   $('pastaMontagem').disabled = !!m;
-  $('btAbrir').textContent = win ? 'Open in Explorer' : 'Open folder';
+  $('btAbrir').textContent = win ? 'Open in Explorer' : android ? 'Open in Files' : 'Open folder';
   $('avisoFuse').classList.toggle('oculto', s.fuse !== false);
   $('discoUso').textContent = `${fmt(s.stats.bytes)} used · unlimited space`;
   $('btMontar').classList.toggle('oculto', !!m);
@@ -149,7 +150,8 @@ const STATUS = {
 function renderStatus(s, logado) {
   let [cls, txt] = STATUS[s.status] || ['off', s.status];
   if (s.semRede) { cls = 'erro'; txt = 'No connection'; }
-  if (logado && s.mounted) txt = s.plataforma === 'windows' ? `Drive ${s.mounted.letter}: mounted` : 'Drive mounted';
+  if (logado && s.plataforma === 'android' && s.servidor && !s.semRede) txt = 'Drive ready';
+  else if (logado && s.mounted) txt = s.plataforma === 'windows' ? `Drive ${s.mounted.letter}: mounted` : 'Drive mounted';
   const el = $('statusPill');
   el.className = 'status ' + cls;
   el.querySelector('span').textContent = txt;

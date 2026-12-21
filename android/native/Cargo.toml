@@ -12,6 +12,15 @@ crate-type = ["cdylib"]
 [dependencies]
 teledisk-core = { path = "../../core" }
 jni = "0.21"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }
 serde_json = "1"
 anyhow = "1"
+# FTP server on 127.0.0.1 so Samsung My Files (Network storage) can open the drive
+libunftp = { version = "0.27", default-features = false, features = ["ring"] }
+unftp-core = "0.1"
+async-trait = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["stream"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+rand = "0.8"
+percent-encoding = "2"

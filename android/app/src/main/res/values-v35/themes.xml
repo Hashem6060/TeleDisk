@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 15 draws apps under the title bar by default; this screen keeps the classic layout -->
-    <style name="Tema" parent="@android:style/Theme.Material.Light.DarkActionBar">
-        <item name="android:colorPrimary">#2AABEE</item>
-        <item name="android:colorPrimaryDark">#1E8FCB</item>
-        <item name="android:colorAccent">#2AABEE</item>
+    <!-- Android 15 draws behind the system bars by default: keep the page below them. -->
+    <style name="Tema" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#000000</item>
+        <item name="android:colorPrimaryDark">#000000</item>
+        <item name="android:colorAccent">#FFFFFF</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
 </resources>

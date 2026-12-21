@@ -13,6 +13,7 @@ use base64::Engine as _;
 use rand::RngCore;
 use std::path::Path;
 
+#[cfg(not(target_os = "android"))]
 const SERVICE: &str = "TeleDisk";
 
 #[derive(Clone)]

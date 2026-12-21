@@ -123,6 +123,25 @@
       </div>
     </div>
 
+    <!-- phone app only: Samsung's My Files reaches the drive through the app's FTP server -->
+    <div class="cartao so-android" id="cartaoMeusArquivos">
+      <h2>TeleDisk in My Files</h2>
+      <p class="dica">TeleDisk is already in the <b>Files</b> app and in every app's "open" and "save" picker. To see it in Samsung's <b>My Files</b> too, add it there once as network storage:</p>
+      <ol class="passos">
+        <li>Open <b>My Files</b>, scroll down to <b>Network storage</b>, tap it, then <b>Add network storage</b> › <b>FTP server</b>.</li>
+        <li>Enter the details below and leave the rest as it is.</li>
+        <li>Tap <b>Add</b>: TeleDisk appears under Network storage.</li>
+      </ol>
+      <div class="ftp">
+        <span>Server</span><b id="ftpHost">127.0.0.1</b>
+        <span>Port</span><b id="ftpPorta">2121</b>
+        <span>Username</span><b id="ftpUsuario">teledisk</b>
+        <span>Password</span><b id="ftpSenha"></b>
+      </div>
+      <p class="dica">My Files copies a file to the phone before it opens, so big videos take a moment to start. To stream them, open them from the Files app.</p>
+      <div class="acoes"><button class="sec" id="btCopiarSenha">Copy password</button><button class="prim" id="btMeusArquivos">Open My Files</button></div>
+    </div>
+
     <div class="grade">
       <div class="numero"><b id="nArq">0</b><span>files</span></div>
       <div class="numero"><b id="nPastas">0</b><span>folders</span></div>

@@ -49,11 +49,17 @@ class MotorService : Service() {
         private const val CANAL = "motor"
         private const val PARAR = "parar"
 
+        @Volatile private var ligado = false
+
+        /** Starts the service (once: the window asks every time it reads the state). */
         fun ligar(ctx: Context) {
+            if (ligado) return
+            ligado = true
             ctx.startForegroundService(Intent(ctx, MotorService::class.java))
         }
 
         fun desligar(ctx: Context) {
+            ligado = false
             ctx.startService(Intent(ctx, MotorService::class.java).setAction(PARAR))
         }
     }

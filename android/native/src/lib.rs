@@ -10,12 +10,16 @@ use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use teledisk_core::engine::{traduz, Engine};
 
+mod ftp;
+
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
+/// Password of the FTP server for My Files.
+static FTP_SENHA: OnceLock<String> = OnceLock::new();
 
 fn rt() -> &'static tokio::runtime::Runtime {
     RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().thread_name("teledisk").build().expect("tokio runtime"))
@@ -30,12 +34,26 @@ fn iniciar(dados: &str, versao: &str) -> Result<Value> {
     if ENGINE.get().is_none() {
         let e = rt().block_on(async { Engine::new(PathBuf::from(dados), PathBuf::from("rclone"), versao) })?;
         if ENGINE.set(Arc::clone(&e)).is_ok() {
+            let senha = FTP_SENHA.get_or_init(|| ftp::senha(Path::new(dados))).clone();
+            let e2 = Arc::clone(&e);
+            rt().spawn(async move {
+                ftp::iniciar(e2, senha);
+            });
             rt().spawn(async move {
                 e.resume().await;
             });
         }
     }
-    Ok(engine()?.state())
+    Ok(estado(engine()?))
+}
+
+/// The engine state plus what only the phone has: the My Files (FTP) login.
+fn estado(e: &Engine) -> Value {
+    let mut s = e.state();
+    s["plataforma"] = json!("android");
+    s["ftp"] = json!({ "host": "127.0.0.1", "porta": ftp::PORTA, "usuario": ftp::USUARIO, "senha": FTP_SENHA.get() });
+    s["servidor"] = json!(e.webdav_local().is_some());
+    s
 }
 
 /// The login and account calls of the app's screens (same names as the desktop window's `window.api`).
@@ -44,7 +62,21 @@ fn chamar(nome: &str, args: &Value) -> Result<Value> {
     let s = |i: usize| args.get(i).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     rt().block_on(async move {
         match nome {
-            "estado" => Ok(e.state()),
+            "estado" => Ok(estado(&e)),
+            "backup" => e.backup().await.map(|_| Value::Bool(true)),
+            "buscarMudancas" => e.buscar_mudancas().await.map(Value::Bool),
+            "conversas" => e.conversas().await,
+            "salvarSync" => Ok(e.salvar_sync(args.get(0).unwrap_or(&Value::Null))),
+            "sincronizar" => Ok(Value::Bool(e.sincronizar())),
+            "reativarPasta" => e.reativar_pasta(&s(0)),
+            "cifraLigar" => e.cifra_ligar(&s(0)).await,
+            "cifraDesligar" => Ok(e.cifra_desligar()),
+            "cifraTrocar" => e.cifra_trocar(&s(0), &s(1)),
+            // the desktop's drive letter, cache and start-up options have no meaning on the phone
+            "opcoes" => Ok(json!({ "autoMount": true, "autoStart": false, "cacheSizeGB": 10, "miniaturas": false, "modoEnvio": "direto", "cachePreviasMB": 0, "pastaCache": "" })),
+            "salvarOpcoes" | "montar" | "desmontar" | "limparPrevias" => Ok(Value::Bool(true)),
+            "letras" => Ok(json!([])),
+            "contas" => Ok(json!([])),
             "salvarChaveApi" => e.salvar_chave_api(&s(0), &s(1)).map(|_| Value::Bool(true)),
             "enviarCodigo" => e.enviar_codigo(&s(0)).await,
             "entrar" => e.entrar(&s(0)).await,

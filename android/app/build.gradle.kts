@@ -18,6 +18,19 @@ val chave = Properties().apply {
 }
 fun valor(nome: String): String? = System.getenv("TELEDISK_" + nome.uppercase()) ?: chave.getProperty(nome)
 
+// The window is the desktop app's own UI (../app/ui) plus the phone parts in src/main/web
+// (its api.js replaces the desktop one). Copied into the APK's assets at build time.
+val paginaUi = layout.buildDirectory.dir("generated/teledisk-ui")
+val copiarUi by tasks.registering(Sync::class) {
+    from(rootProject.file("../app/ui")) {
+        exclude("api.js")
+        into("ui")
+    }
+    from(file("src/main/web")) { into("ui") }
+    into(paginaUi)
+}
+tasks.named("preBuild") { dependsOn(copiarUi) }
+
 android {
     namespace = "app.teledisk.android"
     compileSdk = 35
@@ -59,6 +72,7 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    sourceSets["main"].assets.srcDir(paginaUi)
     // the Rust library is built by cargo-ndk into src/main/jniLibs (see android/build-native.sh)
     packaging {
         jniLibs.useLegacyPackaging = false
@@ -67,4 +81,5 @@ android {
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.webkit:webkit:1.12.1")
 }

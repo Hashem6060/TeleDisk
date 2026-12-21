@@ -171,6 +171,8 @@ button.perigo:hover { background: #ff4d7d33; }
 
 /* Rust/Tauri build: parts of the Windows (Electron) version that are not ported yet */
 .so-electron { display: none !important; }
+/* parts only the Android app shows (android/app/src/main/web/android.css) */
+.so-android { display: none !important; }
 .letra.pasta input { min-width: 220px; }
 /* after the button rules, so it wins */
 button.mini { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
