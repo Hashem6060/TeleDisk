@@ -33,7 +33,7 @@ percent-encoding = "2"
 httpdate = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 subtle = "2"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 dirs = "5"
 
 # Android has no keychain of this kind: there the key file lives in the app's private storage
