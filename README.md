@@ -53,6 +53,7 @@ Get the newest version from the [Releases page](https://github.com/Hashem6060/Te
 | Linux (64-bit) | **TeleDisk-Linux.deb** | Debian / Ubuntu; installs `fuse3` and `rclone` as dependencies. |
 | | TeleDisk-Linux.AppImage | Any distribution; install `fuse3` and `rclone` yourself. |
 | macOS | TeleDisk-macOS.dmg | Install [rclone](https://rclone.org/downloads/) yourself (no macFUSE needed). |
+| Android 8 or newer | TeleDisk-Android.apk | Open it on the phone and allow installing apps from that source. See [Android](#android). |
 
 On the first start TeleDisk asks for your own free Telegram API key: see [The Telegram API key](#the-telegram-api-key).
 The programs have no paid code-signing certificate: on Windows click **More info › Run anyway**; on macOS right-click the app › **Open** the first time.
@@ -61,6 +62,17 @@ The programs have no paid code-signing certificate: on Windows click **More info
 shortly after it starts and every 6 hours, downloads the new version in the background (checking its SHA-256), and installs it
 when you quit TeleDisk, or right away with **Restart and update**. Settings › Updates shows the state and has a **Check for updates**
 button. On Linux and macOS it tells you when a new version exists, with a link to download it.
+
+### Android
+
+The Android app has the same screens as the desktop app. Once you sign in, TeleDisk is a storage location in the **Files**
+app and in every app's "open" and "save" picker, like Google Drive: browse, stream videos, upload, rename, move and delete.
+A small notification keeps it running in the background.
+
+Samsung's **My Files** only lists the cloud services Samsung built in, so there TeleDisk is added once as network storage:
+**My Files › Network storage › Add network storage › FTP server**, with the server, port, username and password shown in
+the app's **Drive** tab (security: none, mode: passive). The server only answers on the phone itself (`127.0.0.1`).
+My Files copies a file before opening it; to stream big videos, open them from the Files app.
 
 **Coming from the Electron version 0.11.x?** It will not update itself to this one: install this version, sign in again, and it
 finds the same TeleDisk channel with your files. Then uninstall the old one (your files stay on Telegram).
